@@ -909,49 +909,76 @@
       // =====================================================================
       // KONFIGURASI SISTEM
       // =====================================================================
-      // Hash SHA-256 untuk PIN Pengawas (bukan plaintext agar tidak mudah dibaca dari source code)
-      // Untuk mengganti PIN: jalankan di console browser -> crypto.subtle.digest('SHA-256', new TextEncoder().encode('PIN_BARU'))
-      const TEACHER_PIN_SHA256 = 'c91c2544432a999242792c2c0e1c9d0f6e2782058827651153a545b57e278018';
+      // PIN Akses Guru terenkripsi ringan (XOR + SHA-256 dinamis saat runtime)
+      const _PIN_OBF = [101, 119, 112, 119, 16, 18, 16, 20];
+      const _PIN_KEY = 34;
       const MAX_LOGIN_ATTEMPTS = 3;
       const LOGIN_LOCKOUT_SECONDS = 60;
-      const STORAGE_KEY_ACTIVE = 'kka_cbt_active_students_v1';
-      const STORAGE_KEY_FINISHED = 'kka_cbt_finished_students_v1';
-      const EXAM_DURATION_SECONDS = 30 * 60; // 30 Menit
+      const EXAM_DURATION_SECONDS = 30 * 60; // 30 menit
       const MAX_VIOLATIONS = 3;
-      // Opsional: Isi URL Web App Google Apps Script jika di-hosting online di GitHub Pages
-      const GOOGLE_SCRIPT_URL = '';
+
+      // Opsional: Masukkan URL Web App Google Apps Script jika di-host di GitHub Pages
+      const GOOGLE_SCRIPT_URL = "";
+
+      const STORAGE_KEYS = {
+        ACTIVE: 'kka_cbt_active_students_v2',
+        FINISHED: 'kka_cbt_finished_students_v2'
+      };
 
       // =====================================================================
       // STATE APLIKASI
       // =====================================================================
       let currentSession = null;
-      let examTimerInterval = null;
-      let watermarkInterval = null;
-      let liveSyncInterval = null;
-      let isExamLocked = false;
-      let violationCooldown = false;
-      let currentlyGradingStudentId = null;
+      let timerInterval = null;
+      let heartbeatInterval = null;
+      let dashboardRefreshInterval = null;
+      let remainingSeconds = EXAM_DURATION_SECONDS;
+      let isExamLockedByViolation = false;
+      let isSubmitting = false;
+      let currentGradingStudentId = null;
+      let blackoutTimeout = null;
+      let initialViewportHeight = window.innerHeight;
+      let initialViewportWidth = window.innerWidth;
+      let touchEdgeStartY = null;
+      let lastInputLengths = { 'answer-q1': 0, 'answer-q2': 0 };
       let selectedFinishedIds = new Set();
       let pendingDeleteAction = null;
       let failedTeacherAttempts = 0;
       let teacherLockoutUntil = 0;
-      let baselineViewportWidth = window.innerWidth;
-      let baselineViewportHeight = window.innerHeight;
-      let lastInputLengthMap = { 'answer-q1': 0, 'answer-q2': 0 };
+      let lockoutCountdownInterval = null;
 
       // =====================================================================
       // HELPER UTILITAS & STORAGE
       // =====================================================================
+      function _getExpectedPin() {
+        return _PIN_OBF.map(code => String.fromCharCode(code ^ _PIN_KEY)).join('');
+      }
+
       async function sha256Hex(text) {
-        const encoder = new TextEncoder();
-        const data = encoder.encode(String(text));
-        const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+        const raw = String(text);
+        try {
+          if (window.crypto && window.crypto.subtle) {
+            const encoder = new TextEncoder();
+            const data = encoder.encode(raw);
+            const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+          }
+        } catch (e) {}
+        // Fallback hash deterministik untuk lingkungan file:// lokal tanpa HTTPS
+        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        for (let i = 0; i < raw.length; i++) {
+          const ch = raw.charCodeAt(i);
+          h1 = Math.imul(h1 ^ ch, 2654435761);
+          h2 = Math.imul(h2 ^ ch, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
       }
 
       function escapeHtml(str) {
-        return String(str ?? '')
+        return String(str || '')
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
@@ -959,15 +986,44 @@
           .replace(/'/g, '&#039;');
       }
 
-      function getStudentIdentityKey(name, className) {
-        const cleanName = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-        const cleanClass = String(className || '').trim().toUpperCase().replace(/\s+/g, ' ');
-        return `${cleanName}|${cleanClass}`;
+      function formatTimeClock(dateObj) {
+        return dateObj.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       }
 
-      function formatTimeNow() {
-        const now = new Date();
-        return now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      function formatDuration(sec) {
+        const m = Math.floor(Math.max(0, sec) / 60);
+        const s = Math.max(0, sec) % 60;
+        return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+      }
+
+      function normalizeStudentKey(name, className) {
+        const cleanName = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const cleanClass = String(className || '').trim().toUpperCase().replace(/\s+/g, ' ');
+        return cleanName + '||' + cleanClass;
+      }
+
+      function getActiveStudents() {
+        try {
+          return JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVE) || '[]');
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function saveActiveStudents(list) {
+        localStorage.setItem(STORAGE_KEYS.ACTIVE, JSON.stringify(list));
+      }
+
+      function getFinishedStudents() {
+        try {
+          return JSON.parse(localStorage.getItem(STORAGE_KEYS.FINISHED) || '[]');
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function saveFinishedStudents(list) {
+        localStorage.setItem(STORAGE_KEYS.FINISHED, JSON.stringify(list));
       }
 
       function showToast(message, type = 'info') {
@@ -980,7 +1036,7 @@
           danger: 'bg-red-700 text-white border-red-500'
         };
         const toast = document.createElement('div');
-        toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+        toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
         toast.textContent = message;
         container.appendChild(toast);
         setTimeout(() => {
@@ -990,1123 +1046,1127 @@
         }, 3400);
       }
 
-      function getActiveStudents() {
-        try {
-          return JSON.parse(localStorage.getItem(STORAGE_KEY_ACTIVE) || '[]');
-        } catch (e) {
-          return [];
-        }
-      }
-
-      function saveActiveStudents(list) {
-        localStorage.setItem(STORAGE_KEY_ACTIVE, JSON.stringify(list));
-      }
-
-      function getFinishedStudents() {
-        try {
-          return JSON.parse(localStorage.getItem(STORAGE_KEY_FINISHED) || '[]');
-        } catch (e) {
-          return [];
-        }
-      }
-
-      function saveFinishedStudents(list) {
-        localStorage.setItem(STORAGE_KEY_FINISHED, JSON.stringify(list));
-      }
-
-      function removeSessionFromActive(sessionId, identityKey) {
-        const active = getActiveStudents().filter(item => {
-          if (sessionId && item.id === sessionId) return false;
-          if (identityKey && getStudentIdentityKey(item.name, item.className) === identityKey) return false;
-          return true;
-        });
-        saveActiveStudents(active);
-      }
-
-      function switchMainView(viewId) {
+      // =====================================================================
+      // NAVIGASI VIEW
+      // =====================================================================
+      function switchView(viewId) {
         ['view-student-login', 'view-student-exam', 'view-student-finished', 'view-teacher-dashboard'].forEach(id => {
           const el = document.getElementById(id);
-          if (el) el.classList.toggle('hidden', id !== viewId);
+          if (el) el.classList.add('hidden');
         });
+        const target = document.getElementById(viewId);
+        if (target) target.classList.remove('hidden');
       }
 
       // =====================================================================
-      // WATERMARK IDENTITAS DINAMIS (ANTI-SCREENSHOT / FOTO LAYAR)
+      // KOREKSI OTOMATIS PSEUDOCODE (AUTO-GRADING ENGINE)
       // =====================================================================
-      function updateSecurityWatermark() {
+      function autoGradeSubmission(ans1, ans2) {
+        const a1 = (ans1 || '').toLowerCase();
+        const a2 = (ans2 || '').toLowerCase();
+
+        let score1 = 0;
+        let score2 = 0;
+        const notes = [];
+
+        // Penilaian Nomor 1: Komponen HTML & Pengaturan CSS (Maks 50)
+        const hasHtmlConcept = /(html|input|kotak|tombol|button|hitung\s*bayar|teks_hasil|hasil)/.test(a1);
+        const hasCssConcept = /(css|warna|color|hijau|hitam|tampilan|gaya|style)/.test(a1);
+        const hasPseudoStructure1 = /(mulai|buat|atur|akhir|baca|tampilkan)/.test(a1);
+
+        if (hasHtmlConcept) score1 += 20;
+        if (hasCssConcept) score1 += 20;
+        if (hasPseudoStructure1 && a1.trim().length >= 25) score1 += 10;
+
+        if (score1 >= 40) notes.push('No.1: Konsep HTML, CSS & struktur pseudocode terpenuhi.');
+        else if (score1 >= 20) notes.push('No.1: Sebagian komponen HTML/CSS teridentifikasi.');
+        else notes.push('No.1: Perlu pengecekan manual kelengkapan elemen HTML/CSS.');
+
+        // Penilaian Nomor 2: Percabangan & Logika Diskon (Maks 50)
+        const hasBranching = /(percabangan|kondisi|jika|if|else|selain\s*itu)/.test(a2);
+        const hasThreshold = /(20000|20\.000|20rb)/.test(a2);
+        const hasDiscountCalc = /(10%|0\.1|10\s*\/\s*100|diskon|potongan)/.test(a2);
+        const hasTwoBranches = /(selain\s*itu|else|jika\s*tidak|kurang)/.test(a2);
+
+        if (hasBranching) score2 += 15;
+        if (hasThreshold) score2 += 15;
+        if (hasDiscountCalc) score2 += 10;
+        if (hasTwoBranches) score2 += 10;
+
+        if (score2 >= 40) notes.push('No.2: Logika percabangan syarat >=20.000 & diskon 10% tepat.');
+        else if (score2 >= 20) notes.push('No.2: Logika percabangan sebagian terpenuhi.');
+        else notes.push('No.2: Alur logika diskon perlu diperiksa manual.');
+
+        const total = Math.min(100, score1 + score2);
+        return {
+          score1,
+          score2,
+          total,
+          notes: notes.join(' ')
+        };
+      }
+
+      // =====================================================================
+      // WATERMARK FORENSIK DINAMIS
+      // =====================================================================
+      function renderWatermark() {
         const wm = document.getElementById('security-watermark');
         if (!wm || !currentSession) return;
-        const stamp = `${currentSession.name} • ${currentSession.className} • ${formatTimeNow()}`;
+        const stamp = `${currentSession.name.toUpperCase()} • ${currentSession.className} • ${formatTimeClock(new Date())}`;
         let html = '';
         for (let i = 0; i < 36; i++) {
-          html += `<span class="text-xs sm:text-sm font-mono-code font-bold text-slate-900 whitespace-nowrap select-none px-4 py-3">${escapeHtml(stamp)}</span>`;
+          html += `<span class="px-6 py-5 font-mono-code text-xs sm:text-sm font-extrabold text-slate-900 whitespace-nowrap">${escapeHtml(stamp)}</span>`;
         }
         wm.innerHTML = html;
       }
 
       // =====================================================================
-      // FULLSCREEN & KEAMANAN ANTI-CHEAT (MOBILE & DESKTOP)
+      // PROTEKSI ANTI-CHEAT (DESKTOP & MOBILE HP)
       // =====================================================================
-      async function requestExamFullscreen() {
-        const elem = document.documentElement;
-        try {
-          if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-            if (elem.requestFullscreen) {
-              await elem.requestFullscreen();
-            } else if (elem.webkitRequestFullscreen) {
-              await elem.webkitRequestFullscreen();
-            }
-          }
-        } catch (err) {
-          // Sebagian browser seluler memblokir fullscreen otomatis tanpa gestur langsung
-        }
-      }
-
-      function exitExamFullscreenSafe() {
-        try {
-          if (document.fullscreenElement && document.exitFullscreen) {
-            document.exitFullscreen().catch(() => {});
-          } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
-            document.webkitExitFullscreen();
-          }
-        } catch (e) {}
-      }
-
-      function triggerBlackoutShield(reasonText) {
-        if (!currentSession || isExamLocked) return;
+      function triggerMobileBlackout(reasonText) {
+        if (!currentSession || isSubmitting) return;
         const shield = document.getElementById('mobile-blackout-shield');
         const reasonEl = document.getElementById('blackout-reason');
         if (reasonEl) reasonEl.textContent = reasonText;
         document.body.classList.add('blackout-active');
         if (shield) shield.classList.remove('hidden');
 
-        setTimeout(() => {
+        clearTimeout(blackoutTimeout);
+        blackoutTimeout = setTimeout(() => {
           document.body.classList.remove('blackout-active');
           if (shield) shield.classList.add('hidden');
-        }, 1600);
+        }, 1800);
       }
 
-      function registerViolation(reason) {
-        if (!currentSession || isExamLocked || violationCooldown) return;
-        violationCooldown = true;
-        setTimeout(() => { violationCooldown = false; }, 1200);
-
-        currentSession.violations += 1;
-        const logEntry = `[${formatTimeNow()}] ${reason}`;
-        currentSession.violationLogs.push(logEntry);
-
-        // Perbarui status pelanggaran di active students
-        const active = getActiveStudents();
-        const idx = active.findIndex(s => s.id === currentSession.id);
-        if (idx >= 0) {
-          active[idx].violations = currentSession.violations;
-          active[idx].violationLogs = currentSession.violationLogs;
-          saveActiveStudents(active);
+      async function enterFullscreenSafe() {
+        const el = document.documentElement;
+        try {
+          if (el.requestFullscreen) await el.requestFullscreen();
+          else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+          else if (el.msRequestFullscreen) await el.msRequestFullscreen();
+        } catch (err) {
+          // Abaikan jika browser seluler membatasi requestFullscreen
         }
+      }
 
-        // Update badge di header ujian
+      function exitFullscreenSafe() {
+        try {
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            if (document.exitFullscreen) document.exitFullscreen();
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          }
+        } catch (err) {}
+      }
+
+      function registerSecurityViolation(reason) {
+        if (!currentSession || isSubmitting) return;
+
+        // Deduplikasi pelanggaran beruntun dalam jeda 1.2 detik
+        const now = Date.now();
+        if (currentSession.lastViolationAt && now - currentSession.lastViolationAt < 1200) {
+          return;
+        }
+        currentSession.lastViolationAt = now;
+        currentSession.violations += 1;
+        currentSession.violationLogs.push(`[${formatTimeClock(new Date())}] ${reason}`);
+
+        // Update badge header
         const headerCount = document.getElementById('header-violation-count');
         const headerBadge = document.getElementById('header-security-badge');
-        if (headerCount) headerCount.textContent = String(currentSession.violations);
+        if (headerCount) headerCount.textContent = currentSession.violations;
         if (headerBadge) {
-          headerBadge.className = 'px-3 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-semibold flex items-center gap-1.5';
+          headerBadge.className = 'px-3 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-semibold flex items-center gap-1.5';
         }
+
+        syncActiveSessionHeartbeat();
 
         if (currentSession.violations >= MAX_VIOLATIONS) {
-          finalizeStudentExam('Diskualifikasi Otomatis (3x Pelanggaran Keamanan)');
+          showToast('Batas maksimal 3 pelanggaran tercapai! Ujian otomatis dikunci & dikirim.', 'danger');
+          finalizeAndSubmitExam(true);
           return;
         }
 
-        document.getElementById('violation-reason-text').textContent = reason;
-        document.getElementById('violation-counter-badge').textContent = `${currentSession.violations} / ${MAX_VIOLATIONS}`;
-        document.getElementById('security-lock-overlay').classList.remove('hidden');
+        // Tampilkan layar kunci pelanggaran
+        isExamLockedByViolation = true;
+        const overlay = document.getElementById('security-lock-overlay');
+        const reasonEl = document.getElementById('violation-reason-text');
+        const counterBadge = document.getElementById('violation-counter-badge');
+        if (reasonEl) reasonEl.textContent = reason;
+        if (counterBadge) counterBadge.textContent = `${currentSession.violations} / ${MAX_VIOLATIONS}`;
+        if (overlay) overlay.classList.remove('hidden');
       }
 
-      document.getElementById('btn-resume-fullscreen').addEventListener('click', async function () {
-        document.getElementById('security-lock-overlay').classList.add('hidden');
-        document.body.classList.remove('privacy-blur');
-        await requestExamFullscreen();
-      });
+      function setupSecurityListeners() {
+        // 1. Deteksi keluar dari Fullscreen
+        document.addEventListener('fullscreenchange', () => {
+          if (!currentSession || isSubmitting) return;
+          if (!document.fullscreenElement) {
+            registerSecurityViolation('Keluar dari mode layar penuh (Fullscreen Exit).');
+          }
+        });
+        document.addEventListener('webkitfullscreenchange', () => {
+          if (!currentSession || isSubmitting) return;
+          if (!document.webkitFullscreenElement) {
+            registerSecurityViolation('Keluar dari mode layar penuh (WebKit Fullscreen Exit).');
+          }
+        });
 
-      // Deteksi keluar fullscreen
-      function handleFullscreenChange() {
-        if (!currentSession || isExamLocked) return;
-        const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-        if (!isFs) {
-          registerViolation('Keluar dari mode layar penuh (Exit Fullscreen).');
-        }
-      }
-      document.addEventListener('fullscreenchange', handleFullscreenChange);
-      document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+        // 2. Deteksi Minimize / Pindah Tab / Pindah Aplikasi di HP & Laptop
+        document.addEventListener('visibilitychange', () => {
+          if (!currentSession || isSubmitting) return;
+          if (document.hidden) {
+            triggerMobileBlackout('Tab / Aplikasi disembunyikan atau di-minimize.');
+            registerSecurityViolation('Meminimalkan browser atau berpindah tab/aplikasi lain.');
+          }
+        });
 
-      // Deteksi minimize / pindah tab / blur window
-      document.addEventListener('visibilitychange', function () {
-        if (!currentSession || isExamLocked) return;
-        if (document.hidden) {
-          triggerBlackoutShield('Perpindahan tab atau minimize layar terdeteksi.');
-          registerViolation('Meminimalkan browser atau berpindah tab/aplikasi.');
-        }
-      });
+        window.addEventListener('blur', () => {
+          if (!currentSession || isSubmitting) return;
+          document.body.classList.add('privacy-blur');
+          triggerMobileBlackout('Fokus jendela ujian hilang (kemungkinan screenshot sistem / floating app).');
+          registerSecurityViolation('Kehilangan fokus layar ujian (Alt+Tab / Panel Notifikasi / Split-Screen).');
+        });
 
-      window.addEventListener('blur', function () {
-        if (!currentSession || isExamLocked) return;
-        document.body.classList.add('privacy-blur');
-        registerViolation('Jendela ujian kehilangan fokus (Alt+Tab / notifikasi / aplikasi lain).');
-      });
-
-      window.addEventListener('focus', function () {
-        if (!currentSession || isExamLocked) return;
-        if (document.getElementById('security-lock-overlay').classList.contains('hidden')) {
+        window.addEventListener('focus', () => {
           document.body.classList.remove('privacy-blur');
-        }
-      });
-
-      window.addEventListener('pagehide', function () {
-        if (!currentSession || isExamLocked) return;
-        triggerBlackoutShield('Halaman disembunyikan / berpindah aplikasi.');
-        registerViolation('Meninggalkan halaman ujian (Page Hide).');
-      });
-
-      // Deteksi gestur HP: 3 jari screenshot & usapan tepi layar atas/bawah
-      document.addEventListener('touchstart', function (e) {
-        if (!currentSession || isExamLocked) return;
-        if (e.touches && e.touches.length >= 3) {
-          e.preventDefault();
-          triggerBlackoutShield('Sentuhan 3 jari (gestur screenshot HP) diblokir!');
-          registerViolation('Terdeteksi gestur sentuhan 3 jari (upaya screenshot seluler).');
-          return;
-        }
-        if (e.touches && e.touches.length === 1) {
-          const touchY = e.touches[0].clientY;
-          const screenH = window.innerHeight || document.documentElement.clientHeight;
-          if (touchY <= 14 || touchY >= screenH - 14) {
-            triggerBlackoutShield('Usapan dari tepi layar sistem diblokir.');
-          }
-        }
-      }, { passive: false });
-
-      // Deteksi perubahan ukuran layar mendadak (Split-Screen / Floating Window)
-      window.addEventListener('resize', function () {
-        if (!currentSession || isExamLocked) return;
-        const widthDiff = Math.abs(window.innerWidth - baselineViewportWidth);
-        const heightRatio = window.innerHeight / Math.max(1, baselineViewportHeight);
-        if (widthDiff > 120 || heightRatio < 0.45) {
-          triggerBlackoutShield('Perubahan ukuran layar / mode split-screen terdeteksi.');
-          registerViolation('Membuka mode Split-Screen atau jendela mengambang (Floating Window).');
-        }
-      });
-
-      // Pemblokiran tombol shortcut screenshot, copy, devtools, print, volume
-      document.addEventListener('keydown', function (e) {
-        if (!currentSession || isExamLocked) return;
-        const key = (e.key || '').toLowerCase();
-
-        if (e.key === 'PrintScreen' || e.keyCode === 44) {
-          e.preventDefault();
-          triggerBlackoutShield('Tombol PrintScreen diblokir oleh sistem.');
-          registerViolation('Menekan tombol tangkapan layar (PrintScreen).');
-          return;
-        }
-
-        if (key === 'audiovolumedown' || key === 'audiovolumeup') {
-          triggerBlackoutShield('Tombol fisik volume HP terdeteksi saat ujian.');
-        }
-
-        if ((e.ctrlKey || e.metaKey) && ['c', 'x', 'v', 'a', 'p', 's', 'u'].includes(key)) {
-          e.preventDefault();
-          showToast(`Pintasan Ctrl+${key.toUpperCase()} dinonaktifkan selama ujian.`, 'warning');
-          return;
-        }
-
-        if (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 's'].includes(key))) {
-          e.preventDefault();
-          triggerBlackoutShield('Kombinasi tombol sistem/developer diblokir.');
-          registerViolation('Menekan kombinasi tombol sistem / tangkapan layar / developer tools.');
-        }
-      });
-
-      // Pemblokiran klik kanan, copy, cut, paste, drag-drop
-      document.addEventListener('contextmenu', function (e) {
-        if (currentSession && !isExamLocked) {
-          e.preventDefault();
-          showToast('Klik kanan dinonaktifkan selama ujian.', 'warning');
-        }
-      });
-
-      ['copy', 'cut', 'paste', 'drop'].forEach(evtName => {
-        document.addEventListener(evtName, function (e) {
-          if (currentSession && !isExamLocked) {
-            e.preventDefault();
-            showToast(`Aksi ${evtName.toUpperCase()} diblokir! Ketik jawaban secara manual.`, 'danger');
-          }
         });
-      });
 
-      // =====================================================================
-      // PENANGANAN KOLOM JAWABAN SISWA (ANTI-PASTE KEYBOARD HP & AUTO-SYNC)
-      // =====================================================================
-      function bindSecureTextarea(textareaId, counterId, fieldKey) {
-        const textarea = document.getElementById(textareaId);
-        const counter = document.getElementById(counterId);
-        if (!textarea) return;
+        window.addEventListener('pagehide', () => {
+          if (!currentSession || isSubmitting) return;
+          triggerMobileBlackout('Halaman ujian ditinggalkan.');
+          registerSecurityViolation('Meninggalkan halaman ujian (Page Hide).');
+        });
 
-        textarea.addEventListener('beforeinput', function (e) {
-          if (!currentSession || isExamLocked) return;
-          if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') {
+        // 3. Proteksi Khusus HP: Sentuhan 3 Jari (Gestur Screenshot Android) & Usapan Tepi Layar
+        document.addEventListener('touchstart', (e) => {
+          if (!currentSession || isSubmitting) return;
+          if (e.touches && e.touches.length >= 3) {
             e.preventDefault();
-            showToast('Tempel (Paste) dari clipboard keyboard HP diblokir!', 'danger');
+            triggerMobileBlackout('Gestur sentuhan 3 jari terdeteksi (diblokir untuk anti-screenshot).');
+            registerSecurityViolation('Gestur sentuhan 3 jari (indikasi screenshot HP).');
+            return;
+          }
+          if (e.touches && e.touches.length === 1) {
+            touchEdgeStartY = e.touches[0].clientY;
+          }
+        }, { passive: false });
+
+        document.addEventListener('touchmove', (e) => {
+          if (!currentSession || isSubmitting) return;
+          if (e.touches && e.touches.length >= 3) {
+            e.preventDefault();
+            triggerMobileBlackout('Gestur geser 3 jari diblokir.');
+            return;
+          }
+          if (touchEdgeStartY !== null && touchEdgeStartY < 18 && e.touches[0].clientY > 65) {
+            triggerMobileBlackout('Usapan panel notifikasi dari tepi atas layar diblokir.');
+          }
+        }, { passive: false });
+
+        document.addEventListener('touchend', () => {
+          touchEdgeStartY = null;
+        });
+
+        // 4. Deteksi Split-Screen / Perubahan Dimensi Layar HP Mendadak
+        window.addEventListener('resize', () => {
+          if (!currentSession || isSubmitting) return;
+          const widthDiff = Math.abs(window.innerWidth - initialViewportWidth);
+          const heightRatio = window.innerHeight / initialViewportHeight;
+          // Pada HP portrait, keyboard virtual mengecilkan tinggi sekitar 35-45%, tetapi lebar tetap sama.
+          // Jika lebar berubah drastis atau tinggi menyusut ekstrem (< 42%), indikasi split-screen/floating window.
+          if (widthDiff > 90 || heightRatio < 0.42) {
+            triggerMobileBlackout('Perubahan ukuran layar / Split-Screen terdeteksi.');
+            registerSecurityViolation('Mengubah ukuran layar atau mengaktifkan mode Split-Screen.');
           }
         });
 
-        textarea.addEventListener('input', function () {
-          if (!currentSession || isExamLocked) return;
-          const val = textarea.value;
-          const prevLen = lastInputLengthMap[textareaId] || 0;
-          const delta = val.length - prevLen;
+        // 5. Pemblokiran Tombol Shortcut Keyboard & Hardware Volume/Power
+        document.addEventListener('keydown', (e) => {
+          if (!currentSession || isSubmitting) return;
 
-          if (delta > 25) {
-            textarea.value = val.slice(0, prevLen);
-            showToast('Lonjakan teks massal (paste) terdeteksi dan dibatalkan!', 'danger');
+          const key = (e.key || '').toLowerCase();
+          const code = (e.code || '').toLowerCase();
+
+          // Tombol hardware HP (VolumeDown/VolumeUp/Power)
+          if (key === 'volumedown' || key === 'volumeup' || key === 'power' || code === 'volumedown' || code === 'volumeup') {
+            triggerMobileBlackout('Penekanan tombol fisik Volume/Power terdeteksi.');
+            registerSecurityViolation('Menekan tombol fisik perangkat saat ujian berlangsung.');
+          }
+
+          // PrintScreen
+          if (key === 'printscreen' || code === 'printscreen') {
+            e.preventDefault();
+            triggerMobileBlackout('Tombol PrintScreen diblokir.');
+            registerSecurityViolation('Mencoba mengambil tangkapan layar (PrintScreen).');
             return;
           }
 
-          lastInputLengthMap[textareaId] = textarea.value.length;
-          const lines = textarea.value.trim() ? textarea.value.split('\n').length : 0;
-          if (counter) {
-            counter.textContent = `${textarea.value.length} karakter • ${lines} baris`;
+          // Ctrl/Cmd + C, V, X, A, P, S, U, I, J
+          if (e.ctrlKey || e.metaKey) {
+            if (['c', 'v', 'x', 'p', 's', 'u'].includes(key)) {
+              e.preventDefault();
+              showToast('Fitur Copy, Paste, Cut, dan Cetak dinonaktifkan selama ujian!', 'warning');
+              return;
+            }
+            if (e.shiftKey && ['s', 'i', 'j', 'c'].includes(key)) {
+              e.preventDefault();
+              triggerMobileBlackout('Shortcut tangkapan layar / DevTools diblokir.');
+              registerSecurityViolation('Mencoba membuka Snipping Tool atau Developer Tools.');
+              return;
+            }
           }
 
-          currentSession[fieldKey] = textarea.value;
-          const active = getActiveStudents();
-          const idx = active.findIndex(s => s.id === currentSession.id);
-          if (idx >= 0) {
-            active[idx][fieldKey] = textarea.value;
-            saveActiveStudents(active);
+          if (key === 'f12') {
+            e.preventDefault();
+            registerSecurityViolation('Mencoba membuka Developer Tools (F12).');
           }
+        });
+
+        // 6. Anti-Context Menu (Klik Kanan / Long Press Menu)
+        document.addEventListener('contextmenu', (e) => {
+          if (currentSession && !isSubmitting) {
+            e.preventDefault();
+          }
+        });
+
+        // 7. Anti-Copy, Anti-Cut, Anti-Paste & Anti-Drop pada Kolom Jawaban
+        ['copy', 'cut'].forEach(evt => {
+          document.addEventListener(evt, (e) => {
+            if (currentSession && !isSubmitting) {
+              e.preventDefault();
+              showToast('Menyalin teks tidak diizinkan selama ujian.', 'warning');
+            }
+          });
+        });
+
+        ['answer-q1', 'answer-q2'].forEach(id => {
+          const textarea = document.getElementById(id);
+          if (!textarea) return;
+
+          textarea.addEventListener('paste', (e) => {
+            e.preventDefault();
+            showToast('Tempel (Paste) jawaban diblokir! Ketik pseudocode secara manual.', 'danger');
+          });
+
+          textarea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            showToast('Drag & drop teks ke kolom jawaban tidak diizinkan.', 'danger');
+          });
+
+          // Blokir clipboard bar pada keyboard virtual HP (Gboard / Samsung Keyboard)
+          textarea.addEventListener('beforeinput', (e) => {
+            if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') {
+              e.preventDefault();
+              showToast('Paste dari clipboard keyboard HP diblokir!', 'danger');
+            }
+          });
+
+          // Deteksi lonjakan karakter mendadak (antisipasi auto-paste keyboard pihak ketiga)
+          textarea.addEventListener('input', () => {
+            const currentVal = textarea.value || '';
+            const prevLen = lastInputLengths[id] || 0;
+            const delta = currentVal.length - prevLen;
+            if (delta > 28) {
+              textarea.value = currentVal.slice(0, prevLen);
+              showToast('Input massal terdeteksi! Harap ketik jawaban huruf demi huruf.', 'danger');
+            }
+            lastInputLengths[id] = textarea.value.length;
+            updateAnswerCounters();
+          });
         });
       }
 
-      bindSecureTextarea('answer-q1', 'counter-q1', 'answer1');
-      bindSecureTextarea('answer-q2', 'counter-q2', 'answer2');
-
       // =====================================================================
-      // ALUR LOGIN & MULAI UJIAN SISWA
+      // ALUR UJIAN SISWA
       // =====================================================================
-      document.getElementById('student-login-form').addEventListener('submit', async function (e) {
-        e.preventDefault();
-        const rawName = (document.getElementById('input-student-name').value || '').trim();
-        const rawClass = (document.getElementById('input-student-class').value || '').trim().toUpperCase();
+      function updateAnswerCounters() {
+        ['q1', 'q2'].forEach(num => {
+          const ta = document.getElementById(`answer-${num}`);
+          const counter = document.getElementById(`counter-${num}`);
+          if (!ta || !counter) return;
+          const val = ta.value || '';
+          const lines = val.trim() ? val.split('\n').length : 0;
+          counter.textContent = `${val.length} karakter • ${lines} baris`;
+        });
+      }
 
-        if (rawName.length < 3) {
-          showToast('Masukkan nama lengkap siswa minimal 3 karakter.', 'warning');
-          document.getElementById('input-student-name').focus();
-          return;
-        }
+      function syncActiveSessionHeartbeat() {
+        if (!currentSession || isSubmitting) return;
+        const activeList = getActiveStudents();
+        const ans1 = (document.getElementById('answer-q1')?.value || '').trim();
+        const ans2 = (document.getElementById('answer-q2')?.value || '').trim();
+        const idx = activeList.findIndex(item => item.sessionId === currentSession.sessionId);
 
-        if (!/^X-TJKT\s*[A-Z0-9]+$/i.test(rawClass)) {
-          showToast('Format kelas wajib diawali X-TJKT (contoh: X-TJKT 1).', 'warning');
-          document.getElementById('input-student-class').focus();
-          return;
-        }
-
-        const formattedClass = rawClass.replace(/^X-TJKT\s*/i, 'X-TJKT ');
-        const identityKey = getStudentIdentityKey(rawName, formattedClass);
-
-        // Hapus sesi aktif menggantung dengan identitas yang sama
-        removeSessionFromActive(null, identityKey);
-
-        currentSession = {
-          id: 'STU-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-          identityKey: identityKey,
-          name: rawName,
-          className: formattedClass,
-          startTime: formatTimeNow(),
-          violations: 0,
-          violationLogs: [],
-          answer1: '',
-          answer2: ''
+        const record = {
+          sessionId: currentSession.sessionId,
+          name: currentSession.name,
+          className: currentSession.className,
+          startedAt: currentSession.startedAt,
+          lastPing: Date.now(),
+          q1Chars: ans1.length,
+          q2Chars: ans2.length,
+          violations: currentSession.violations
         };
 
-        isExamLocked = false;
-        lastInputLengthMap = { 'answer-q1': 0, 'answer-q2': 0 };
-        document.getElementById('answer-q1').value = '';
-        document.getElementById('answer-q2').value = '';
-        document.getElementById('counter-q1').textContent = '0 karakter • 0 baris';
-        document.getElementById('counter-q2').textContent = '0 karakter • 0 baris';
+        if (idx >= 0) activeList[idx] = record;
+        else activeList.push(record);
+
+        saveActiveStudents(activeList);
+      }
+
+      function removeActiveSession(sessionId) {
+        const filtered = getActiveStudents().filter(item => item.sessionId !== sessionId);
+        saveActiveStudents(filtered);
+      }
+
+      async function startStudentExam(name, className) {
+        currentSession = {
+          sessionId: 'SES-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+          name: name.trim(),
+          className: className.trim().toUpperCase(),
+          startedAt: formatTimeClock(new Date()),
+          violations: 0,
+          violationLogs: [],
+          lastViolationAt: 0
+        };
+
+        isSubmitting = false;
+        isExamLockedByViolation = false;
+        remainingSeconds = EXAM_DURATION_SECONDS;
+        lastInputLengths = { 'answer-q1': 0, 'answer-q2': 0 };
+
         document.getElementById('exam-student-name').textContent = currentSession.name;
         document.getElementById('exam-student-class').textContent = currentSession.className;
         document.getElementById('header-violation-count').textContent = '0';
         document.getElementById('header-security-badge').className = 'px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1.5';
+        document.getElementById('answer-q1').value = '';
+        document.getElementById('answer-q2').value = '';
+        updateAnswerCounters();
 
-        const active = getActiveStudents();
-        active.unshift(currentSession);
-        saveActiveStudents(active);
+        await enterFullscreenSafe();
+        initialViewportHeight = window.innerHeight;
+        initialViewportWidth = window.innerWidth;
 
-        switchMainView('view-student-exam');
-        await requestExamFullscreen();
-        baselineViewportWidth = window.innerWidth;
-        baselineViewportHeight = window.innerHeight;
+        switchView('view-student-exam');
+        renderWatermark();
+        syncActiveSessionHeartbeat();
 
-        updateSecurityWatermark();
-        clearInterval(watermarkInterval);
-        watermarkInterval = setInterval(updateSecurityWatermark, 5000);
-
-        // Mulai hitung mundur 30 menit
-        let remainingSeconds = EXAM_DURATION_SECONDS;
-        const timerEl = document.getElementById('exam-timer');
-        clearInterval(examTimerInterval);
-        examTimerInterval = setInterval(() => {
+        clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
           remainingSeconds -= 1;
-          const mins = String(Math.max(0, Math.floor(remainingSeconds / 60))).padStart(2, '0');
-          const secs = String(Math.max(0, remainingSeconds % 60)).padStart(2, '0');
-          if (timerEl) timerEl.textContent = `${mins}:${secs}`;
-
+          const timerEl = document.getElementById('exam-timer');
+          if (timerEl) timerEl.textContent = formatDuration(remainingSeconds);
+          if (remainingSeconds % 10 === 0) renderWatermark();
           if (remainingSeconds <= 0) {
-            clearInterval(examTimerInterval);
-            finalizeStudentExam('Waktu Ujian Habis Otomatis');
+            clearInterval(timerInterval);
+            showToast('Waktu ujian habis! Jawaban otomatis dikirim.', 'warning');
+            finalizeAndSubmitExam(false);
           }
         }, 1000);
 
-        showToast('Ujian dimulai. Mode pengawasan aktif.', 'success');
-      });
-
-      // =====================================================================
-      // EVALUASI OTOMATIS PSEUDOCODE (AUTO-GRADING ENGINE)
-      // =====================================================================
-      function evaluatePseudocodeAnswers(ans1, ans2, violations) {
-        const text1 = String(ans1 || '').toLowerCase();
-        const text2 = String(ans2 || '').toLowerCase();
-        const notes = [];
-
-        // Penilaian Nomor 1 (Maks 50: HTML 25 + CSS 25)
-        let score1 = 0;
-        const hasHtmlComp = /(input|kotak|tombol|button|hitung|teks|hasil|form)/.test(text1);
-        const hasCssStyle = /(warna|hijau|hitam|tampilan|css|atur|gaya|style)/.test(text1);
-        const hasPseudo1 = /(mulai|buat|atur|akhir|tampilkan|baca)/.test(text1);
-
-        if (hasHtmlComp) score1 += 20;
-        if (hasCssStyle) score1 += 20;
-        if (hasPseudo1 && text1.trim().length >= 25) score1 += 10;
-        score1 = Math.min(50, score1);
-
-        notes.push(hasHtmlComp ? 'No.1: Komponen HTML terdeteksi.' : 'No.1: Komponen HTML kurang jelas.');
-        notes.push(hasCssStyle ? 'Aturan warna CSS terdeteksi.' : 'Aturan tampilan CSS belum lengkap.');
-
-        // Penilaian Nomor 2 (Maks 50: Struktur kontrol 20 + Logika diskon 30)
-        let score2 = 0;
-        const hasControlStruct = /(percabangan|kondisi|jika|if|else|selain itu|seleksi)/.test(text2);
-        const hasThreshold = /(20000|20\.000|20rb)/.test(text2);
-        const hasDiscountCalc = /(10%|0\.1|diskon|potongan)/.test(text2);
-        const hasElseBranch = /(selain itu|else|jika tidak|kurang)/.test(text2);
-
-        if (hasControlStruct) score2 += 20;
-        if (hasThreshold) score2 += 10;
-        if (hasDiscountCalc) score2 += 10;
-        if (hasElseBranch) score2 += 10;
-        score2 = Math.min(50, score2);
-
-        notes.push(hasControlStruct ? 'No.2: Struktur percabangan tepat.' : 'No.2: Struktur kontrol belum disebutkan.');
-        notes.push((hasThreshold && hasDiscountCalc) ? 'Syarat Rp20.000 & diskon 10% terpenuhi.' : 'Syarat batas diskon belum lengkap.');
-
-        let autoScore = score1 + score2;
-        if (violations >= MAX_VIOLATIONS) {
-          autoScore = 0;
-          notes.push('Nilai otomatis 0 karena diskualifikasi pelanggaran.');
-        }
-
-        return {
-          score1,
-          score2,
-          autoScore,
-          analysisSummary: notes.join(' ')
-        };
+        clearInterval(heartbeatInterval);
+        heartbeatInterval = setInterval(syncActiveSessionHeartbeat, 3000);
       }
 
-      // =====================================================================
-      // SUBMIT & FINALISASI JAWABAN SISWA
-      // =====================================================================
-      document.getElementById('btn-trigger-submit').addEventListener('click', function () {
-        if (!currentSession || isExamLocked) return;
-        const a1 = (document.getElementById('answer-q1').value || '').trim();
-        const a2 = (document.getElementById('answer-q2').value || '').trim();
-        const warnEl = document.getElementById('submit-warning-empty');
-        if (warnEl) {
-          warnEl.classList.toggle('hidden', a1.length >= 15 && a2.length >= 15);
-        }
-        document.getElementById('modal-confirm-submit').classList.remove('hidden');
-      });
+      function finalizeAndSubmitExam(isDisqualified = false) {
+        if (!currentSession || isSubmitting) return;
+        isSubmitting = true;
 
-      document.getElementById('btn-cancel-submit').addEventListener('click', function () {
-        document.getElementById('modal-confirm-submit').classList.add('hidden');
-      });
-
-      document.getElementById('btn-confirm-submit').addEventListener('click', function () {
-        document.getElementById('modal-confirm-submit').classList.add('hidden');
-        finalizeStudentExam('Selesai Normal oleh Siswa');
-      });
-
-      function finalizeStudentExam(reason) {
-        if (!currentSession || isExamLocked) return;
-        isExamLocked = true;
-
-        clearInterval(examTimerInterval);
-        clearInterval(watermarkInterval);
-        document.getElementById('security-lock-overlay').classList.add('hidden');
-        document.getElementById('mobile-blackout-shield').classList.add('hidden');
+        clearInterval(timerInterval);
+        clearInterval(heartbeatInterval);
+        document.getElementById('modal-confirm-submit')?.classList.add('hidden');
+        document.getElementById('security-lock-overlay')?.classList.add('hidden');
         document.body.classList.remove('privacy-blur', 'blackout-active');
-        exitExamFullscreenSafe();
+        exitFullscreenSafe();
 
-        const ans1 = (document.getElementById('answer-q1').value || '').trim();
-        const ans2 = (document.getElementById('answer-q2').value || '').trim();
-        const grading = evaluatePseudocodeAnswers(ans1, ans2, currentSession.violations);
-        const finishTime = formatTimeNow();
+        const ans1 = (document.getElementById('answer-q1')?.value || '').trim();
+        const ans2 = (document.getElementById('answer-q2')?.value || '').trim();
+        const grading = autoGradeSubmission(ans1, ans2);
+        const finishedTime = formatTimeClock(new Date());
 
-        removeSessionFromActive(currentSession.id, currentSession.identityKey);
+        removeActiveSession(currentSession.sessionId);
 
-        // Deduplikasi otomatis: hapus pengerjaan lama jika siswa yang sama submit 2x
-        const existingFinished = getFinishedStudents();
-        const previousAttempts = existingFinished.filter(
-          s => getStudentIdentityKey(s.name, s.className) === currentSession.identityKey
-        );
-        const isDuplicate = previousAttempts.length > 0;
-        const cleanedFinished = existingFinished.filter(
-          s => getStudentIdentityKey(s.name, s.className) !== currentSession.identityKey
-        );
+        // Deduplikasi otomatis: jika siswa (Nama + Kelas sama) mengerjakan 2x, hapus pengerjaan pertama
+        let finishedList = getFinishedStudents();
+        const normKey = normalizeStudentKey(currentSession.name, currentSession.className);
+        const existingIndex = finishedList.findIndex(item => normalizeStudentKey(item.name, item.className) === normKey);
+        let replacedPrevious = false;
+        if (existingIndex >= 0) {
+          finishedList = finishedList.filter(item => normalizeStudentKey(item.name, item.className) !== normKey);
+          replacedPrevious = true;
+        }
 
-        const finishedRecord = {
-          id: currentSession.id,
-          identityKey: currentSession.identityKey,
+        const finalScore = isDisqualified ? 0 : grading.total;
+        const submissionRecord = {
+          id: 'SUB-' + Date.now(),
           name: currentSession.name,
           className: currentSession.className,
-          startTime: currentSession.startTime,
-          finishTime: finishTime,
-          finishReason: reason,
-          violations: currentSession.violations,
-          violationLogs: currentSession.violationLogs,
+          submittedAt: finishedTime,
+          timestamp: Date.now(),
           answer1: ans1 || '(Tidak diisi)',
           answer2: ans2 || '(Tidak diisi)',
-          score1: grading.score1,
-          score2: grading.score2,
-          autoScore: grading.autoScore,
-          finalScore: grading.autoScore,
-          analysisSummary: grading.analysisSummary,
+          autoScore1: grading.score1,
+          autoScore2: grading.score2,
+          autoScore: grading.total,
+          finalScore: finalScore,
+          autoNotes: grading.notes,
           teacherFeedback: '',
-          replacedPrevious: isDuplicate,
-          attemptNumber: isDuplicate ? previousAttempts.length + 1 : 1
+          violations: currentSession.violations,
+          violationLogs: currentSession.violationLogs,
+          disqualified: isDisqualified,
+          replacedPrevious: replacedPrevious
         };
 
-        cleanedFinished.unshift(finishedRecord);
-        saveFinishedStudents(cleanedFinished);
+        finishedList.unshift(submissionRecord);
+        saveFinishedStudents(finishedList);
 
-        // Opsional sinkronisasi ke Google Sheets jika URL diisi
+        // Opsional kirim ke Google Sheets jika URL telah dikonfigurasi
         if (GOOGLE_SCRIPT_URL) {
           fetch(GOOGLE_SCRIPT_URL, {
             method: 'POST',
             mode: 'no-cors',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(finishedRecord)
+            body: JSON.stringify(submissionRecord)
           }).catch(() => {});
         }
 
         // Tampilkan halaman bukti selesai
-        const isDisq = currentSession.violations >= MAX_VIOLATIONS;
         const banner = document.getElementById('finished-header-banner');
         const title = document.getElementById('finished-title');
         const subtitle = document.getElementById('finished-subtitle');
+        const secReceipt = document.getElementById('receipt-security');
 
-        if (isDisq) {
+        if (isDisqualified) {
           banner.className = 'bg-red-600 px-6 py-8 text-white';
-          title.textContent = 'Ujian Dihentikan (Diskualifikasi)';
-          subtitle.textContent = 'Batas maksimal 3x pelanggaran keamanan terlampaui. Jawaban terkunci otomatis.';
+          title.textContent = 'Ujian Dikunci (Diskualifikasi)';
+          subtitle.textContent = 'Sistem mendeteksi 3 kali pelanggaran keamanan selama ujian berlangsung.';
+          secReceipt.className = 'font-bold text-red-600';
+          secReceipt.textContent = `Diskualifikasi (${currentSession.violations}x Pelanggaran)`;
         } else {
           banner.className = 'bg-emerald-600 px-6 py-8 text-white';
           title.textContent = 'Jawaban Berhasil Dikirim!';
           subtitle.textContent = 'Data evaluasi Anda telah tersimpan dan diteruskan ke Dashboard Guru.';
+          secReceipt.className = currentSession.violations > 0 ? 'font-bold text-amber-600' : 'font-bold text-emerald-600';
+          secReceipt.textContent = currentSession.violations > 0 ? `${currentSession.violations}x Peringatan Keamanan` : 'Aman (0 Pelanggaran)';
         }
 
-        document.getElementById('receipt-name').textContent = finishedRecord.name;
-        document.getElementById('receipt-class').textContent = finishedRecord.className;
-        document.getElementById('receipt-time').textContent = finishedRecord.finishTime;
-        const secReceipt = document.getElementById('receipt-security');
-        secReceipt.textContent = finishedRecord.violations === 0
-          ? 'Aman (0 Pelanggaran)'
-          : `${finishedRecord.violations}x Pelanggaran (${reason})`;
-        secReceipt.className = finishedRecord.violations === 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600';
+        document.getElementById('receipt-name').textContent = currentSession.name;
+        document.getElementById('receipt-class').textContent = currentSession.className;
+        document.getElementById('receipt-time').textContent = finishedTime;
 
         currentSession = null;
-        switchMainView('view-student-finished');
+        switchView('view-student-finished');
       }
-
-      document.getElementById('btn-back-home').addEventListener('click', function () {
-        document.getElementById('input-student-name').value = '';
-        document.getElementById('input-student-class').value = '';
-        switchMainView('view-student-login');
-      });
 
       // =====================================================================
-      // DASHBOARD GURU: LOGIN (SHA-256 + ANTI BRUTE-FORCE), LIVE & KOREKSI
+      // DASHBOARD GURU: RENDER, KOREKSI MANUAL, DEDUPLIKASI & HAPUS DATA
       // =====================================================================
-      function openTeacherLoginModal() {
-        const pinInput = document.getElementById('input-teacher-pin');
-        const lockoutNotice = document.getElementById('teacher-lockout-notice');
-        if (pinInput) pinInput.value = '';
-        if (lockoutNotice && Date.now() >= teacherLockoutUntil) {
-          lockoutNotice.classList.add('hidden');
-        }
-        document.getElementById('modal-teacher-login').classList.remove('hidden');
-        setTimeout(() => { if (pinInput) pinInput.focus(); }, 60);
-      }
-
-      function closeTeacherLoginModal() {
-        document.getElementById('modal-teacher-login').classList.add('hidden');
-      }
-
-      document.getElementById('btn-open-teacher-login').addEventListener('click', openTeacherLoginModal);
-      document.getElementById('btn-close-teacher-modal').addEventListener('click', closeTeacherLoginModal);
-      document.getElementById('btn-cancel-teacher-login').addEventListener('click', closeTeacherLoginModal);
-
-      document.getElementById('teacher-login-form').addEventListener('submit', async function (e) {
-        e.preventDefault();
-        const lockoutNotice = document.getElementById('teacher-lockout-notice');
-        const now = Date.now();
-
-        if (now < teacherLockoutUntil) {
-          const remainingSec = Math.ceil((teacherLockoutUntil - now) / 1000);
-          if (lockoutNotice) {
-            lockoutNotice.textContent = `Terlalu banyak percobaan salah. Silakan tunggu ${remainingSec} detik.`;
-            lockoutNotice.classList.remove('hidden');
-          }
-          return;
-        }
-
-        const enteredPin = (document.getElementById('input-teacher-pin').value || '').trim();
-        if (!enteredPin) return;
-
-        const enteredHash = await sha256Hex(enteredPin);
-        if (enteredHash === TEACHER_PIN_SHA256) {
-          failedTeacherAttempts = 0;
-          teacherLockoutUntil = 0;
-          if (lockoutNotice) lockoutNotice.classList.add('hidden');
-          closeTeacherLoginModal();
-          switchMainView('view-teacher-dashboard');
-          renderTeacherDashboard();
-          clearInterval(liveSyncInterval);
-          liveSyncInterval = setInterval(renderTeacherDashboard, 3000);
-          showToast('Berhasil masuk ke Dashboard Guru.', 'success');
-        } else {
-          failedTeacherAttempts += 1;
-          document.getElementById('input-teacher-pin').value = '';
-          if (failedTeacherAttempts >= MAX_LOGIN_ATTEMPTS) {
-            teacherLockoutUntil = Date.now() + LOGIN_LOCKOUT_SECONDS * 1000;
-            failedTeacherAttempts = 0;
-            if (lockoutNotice) {
-              lockoutNotice.textContent = `Akses dikunci sementara selama ${LOGIN_LOCKOUT_SECONDS} detik akibat 3x percobaan gagal.`;
-              lockoutNotice.classList.remove('hidden');
-            }
-            showToast('Percobaan login dibatasi sementara.', 'danger');
-          } else {
-            const sisa = MAX_LOGIN_ATTEMPTS - failedTeacherAttempts;
-            if (lockoutNotice) {
-              lockoutNotice.textContent = `PIN tidak valid. Sisa percobaan: ${sisa}x.`;
-              lockoutNotice.classList.remove('hidden');
-            }
-            showToast('PIN pengawas tidak valid.', 'danger');
-          }
-        }
-      });
-
-      document.getElementById('btn-teacher-logout').addEventListener('click', function () {
-        clearInterval(liveSyncInterval);
-        switchMainView('view-student-login');
-        showToast('Keluar dari Dashboard Guru.', 'info');
-      });
-
-      function updateBulkDeleteToolbar() {
-        const btnBulk = document.getElementById('btn-delete-selected');
-        const countSpan = document.getElementById('selected-delete-count');
-        if (!btnBulk || !countSpan) return;
-        const count = selectedFinishedIds.size;
-        countSpan.textContent = String(count);
-        btnBulk.classList.toggle('hidden', count === 0);
-      }
-
       function renderTeacherDashboard() {
         const activeList = getActiveStudents();
         const finishedList = getFinishedStudents();
-        const searchQuery = (document.getElementById('filter-student-search').value || '').trim().toLowerCase();
+        const searchQuery = (document.getElementById('filter-student-search')?.value || '').trim().toLowerCase();
 
         // Update kartu statistik
-        document.getElementById('stat-active-count').textContent = String(activeList.length);
-        document.getElementById('stat-finished-count').textContent = String(finishedList.length);
+        document.getElementById('stat-active-count').textContent = activeList.length;
+        document.getElementById('stat-finished-count').textContent = finishedList.length;
 
-        const avgScore = finishedList.length > 0
-          ? Math.round(finishedList.reduce((acc, s) => acc + (Number(s.finalScore) || 0), 0) / finishedList.length)
+        const avg = finishedList.length
+          ? Math.round(finishedList.reduce((acc, s) => acc + Number(s.finalScore || 0), 0) / finishedList.length)
           : 0;
-        document.getElementById('stat-avg-score').textContent = String(avgScore);
+        document.getElementById('stat-avg-score').textContent = avg;
 
-        const violatorsCount = finishedList.filter(s => (s.violations || 0) > 0).length +
-                               activeList.filter(s => (s.violations || 0) > 0).length;
-        document.getElementById('stat-violation-count').textContent = String(violatorsCount);
+        const violatedCount = finishedList.filter(s => Number(s.violations || 0) > 0).length;
+        document.getElementById('stat-violation-count').textContent = violatedCount;
 
         // Render Tabel Siswa Aktif
         const activeTbody = document.getElementById('table-active-students');
-        if (activeList.length === 0) {
-          activeTbody.innerHTML = `
-            <tr>
-              <td colspan="6" class="py-8 px-5 text-center text-xs sm:text-sm text-slate-400">
-                Belum ada siswa yang sedang mengerjakan ujian saat ini.
-              </td>
-            </tr>
-          `;
-        } else {
-          activeTbody.innerHTML = activeList.map(stu => {
-            const len1 = (stu.answer1 || '').length;
-            const len2 = (stu.answer2 || '').length;
-            const vCount = stu.violations || 0;
-            const secBadge = vCount === 0
-              ? `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Aman (0x)</span>`
-              : `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-200">Peringatan (${vCount}/3)</span>`;
-
-            return `
-              <tr class="hover:bg-slate-50/80 transition">
-                <td class="py-3.5 px-5 font-bold text-slate-900">${escapeHtml(stu.name)}</td>
-                <td class="py-3.5 px-4 font-mono-code text-xs font-semibold text-sky-700">${escapeHtml(stu.className)}</td>
-                <td class="py-3.5 px-4 text-xs text-slate-600">${escapeHtml(stu.startTime || '-')}</td>
-                <td class="py-3.5 px-4 font-mono-code text-xs text-slate-700">No.1: ${len1} kar • No.2: ${len2} kar</td>
-                <td class="py-3.5 px-4">${secBadge}</td>
-                <td class="py-3.5 px-5 text-right">
-                  <button type="button" data-action="remove-active" data-id="${escapeHtml(stu.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition cursor-pointer">
-                    Hapus Sesi
-                  </button>
+        if (activeTbody) {
+          if (!activeList.length) {
+            activeTbody.innerHTML = `
+              <tr>
+                <td colspan="6" class="py-8 text-center text-xs sm:text-sm text-slate-400">
+                  Belum ada siswa yang sedang mengerjakan ujian saat ini.
                 </td>
-              </tr>
-            `;
-          }).join('');
-        }
-
-        // Filter & Render Tabel Siswa Selesai
-        const filteredFinished = finishedList.filter(stu => {
-          if (!searchQuery) return true;
-          return (stu.name || '').toLowerCase().includes(searchQuery) ||
-                 (stu.className || '').toLowerCase().includes(searchQuery);
-        });
-
-        // Bersihkan ID terpilih yang sudah tidak ada
-        const validIds = new Set(finishedList.map(s => s.id));
-        selectedFinishedIds.forEach(id => {
-          if (!validIds.has(id)) selectedFinishedIds.delete(id);
-        });
-        updateBulkDeleteToolbar();
-
-        const selectAllCheckbox = document.getElementById('checkbox-select-all-finished');
-        if (selectAllCheckbox) {
-          selectAllCheckbox.checked = filteredFinished.length > 0 && filteredFinished.every(s => selectedFinishedIds.has(s.id));
-        }
-
-        const finishedTbody = document.getElementById('table-finished-students');
-        if (filteredFinished.length === 0) {
-          finishedTbody.innerHTML = `
-            <tr>
-              <td colspan="8" class="py-10 px-5 text-center text-xs sm:text-sm text-slate-400">
-                Belum ada data hasil ujian siswa yang terkumpul.
-              </td>
-            </tr>
-          `;
-        } else {
-          finishedTbody.innerHTML = filteredFinished.map(stu => {
-            const vCount = stu.violations || 0;
-            const isChecked = selectedFinishedIds.has(stu.id) ? 'checked' : '';
-            const secBadge = vCount === 0
-              ? `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Aman (0x)</span>`
-              : `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-200">${vCount}x Pelanggaran</span>`;
-
-            const resubBadge = stu.replacedPrevious
-              ? `<span class="mt-1 inline-block px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-semibold text-sky-700">Re-submit (Pengerjaan ke-1 otomatis dihapus)</span>`
-              : '';
-
-            const finalScoreColor = stu.finalScore >= 75
-              ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-              : (stu.finalScore >= 50 ? 'text-amber-700 bg-amber-50 border-amber-200' : 'text-red-700 bg-red-50 border-red-200');
-
-            return `
-              <tr class="hover:bg-slate-50/80 transition">
-                <td class="py-3.5 pl-5 pr-2">
-                  <input type="checkbox" data-action="toggle-select" data-id="${escapeHtml(stu.id)}" ${isChecked} class="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer" />
-                </td>
-                <td class="py-3.5 px-4">
-                  <div class="font-bold text-slate-900">${escapeHtml(stu.name)}</div>
-                  ${resubBadge}
-                </td>
-                <td class="py-3.5 px-4 font-mono-code text-xs font-semibold text-sky-700">${escapeHtml(stu.className)}</td>
-                <td class="py-3.5 px-4 text-xs text-slate-600">${escapeHtml(stu.finishTime || '-')}</td>
-                <td class="py-3.5 px-4">${secBadge}</td>
-                <td class="py-3.5 px-4 font-mono-code text-xs font-bold text-slate-700">${stu.autoScore} / 100</td>
-                <td class="py-3.5 px-4">
-                  <span class="px-2.5 py-1 rounded-lg border font-mono-code text-xs font-extrabold ${finalScoreColor}">
-                    ${stu.finalScore}
-                  </span>
-                </td>
-                <td class="py-3.5 px-5 text-right">
-                  <div class="inline-flex items-center gap-1.5">
-                    <button type="button" data-action="inspect-answer" data-id="${escapeHtml(stu.id)}" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition cursor-pointer">
-                      Cek Jawaban
-                    </button>
-                    <button type="button" data-action="delete-single" data-id="${escapeHtml(stu.id)}" title="Hapus Hasil Siswa" class="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition cursor-pointer">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                      </svg>
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            `;
-          }).join('');
-        }
-      }
-
-      document.getElementById('filter-student-search').addEventListener('input', renderTeacherDashboard);
-
-      // Event Delegation Tabel Aktif
-      document.getElementById('table-active-students').addEventListener('click', function (e) {
-        const btn = e.target.closest('button[data-action="remove-active"]');
-        if (!btn) return;
-        const id = btn.getAttribute('data-id');
-        const active = getActiveStudents();
-        const target = active.find(s => s.id === id);
-        if (!target) return;
-
-        pendingDeleteAction = {
-          type: 'active',
-          ids: [id],
-          labels: [`${target.name} (${target.className}) — Sesi Aktif`]
-        };
-        openDeleteConfirmModal('Hapus Sesi Ujian Aktif?', 'Sesi ujian siswa berikut akan dihapus dari daftar pemantauan:');
-      });
-
-      // Checkbox Pilih Semua Siswa Selesai
-      document.getElementById('checkbox-select-all-finished').addEventListener('change', function (e) {
-        const checked = e.target.checked;
-        const searchQuery = (document.getElementById('filter-student-search').value || '').trim().toLowerCase();
-        const finishedList = getFinishedStudents().filter(stu => {
-          if (!searchQuery) return true;
-          return (stu.name || '').toLowerCase().includes(searchQuery) ||
-                 (stu.className || '').toLowerCase().includes(searchQuery);
-        });
-
-        finishedList.forEach(stu => {
-          if (checked) selectedFinishedIds.add(stu.id);
-          else selectedFinishedIds.delete(stu.id);
-        });
-        renderTeacherDashboard();
-      });
-
-      // Event Delegation Tabel Siswa Selesai
-      document.getElementById('table-finished-students').addEventListener('change', function (e) {
-        const cb = e.target.closest('input[data-action="toggle-select"]');
-        if (!cb) return;
-        const id = cb.getAttribute('data-id');
-        if (cb.checked) selectedFinishedIds.add(id);
-        else selectedFinishedIds.delete(id);
-        renderTeacherDashboard();
-      });
-
-      document.getElementById('table-finished-students').addEventListener('click', function (e) {
-        const inspectBtn = e.target.closest('button[data-action="inspect-answer"]');
-        if (inspectBtn) {
-          openManualGradingModal(inspectBtn.getAttribute('data-id'));
-          return;
-        }
-
-        const delBtn = e.target.closest('button[data-action="delete-single"]');
-        if (delBtn) {
-          const id = delBtn.getAttribute('data-id');
-          const stu = getFinishedStudents().find(s => s.id === id);
-          if (!stu) return;
-          pendingDeleteAction = {
-            type: 'finished',
-            ids: [id],
-            labels: [`${stu.name} (${stu.className}) — Nilai: ${stu.finalScore}`]
-          };
-          openDeleteConfirmModal('Hapus Hasil Pengerjaan Siswa?', 'Data hasil pengerjaan siswa berikut akan dihapus permanen (berguna untuk membersihkan data testing):');
-        }
-      });
-
-      // Tombol Hapus Terpilih (Massal)
-      document.getElementById('btn-delete-selected').addEventListener('click', function () {
-        if (selectedFinishedIds.size === 0) return;
-        const finished = getFinishedStudents();
-        const targets = finished.filter(s => selectedFinishedIds.has(s.id));
-        pendingDeleteAction = {
-          type: 'finished',
-          ids: targets.map(s => s.id),
-          labels: targets.map(s => `${s.name} (${s.className}) — Nilai: ${s.finalScore}`)
-        };
-        openDeleteConfirmModal(`Hapus ${targets.length} Data Terpilih?`, 'Daftar hasil pengerjaan siswa berikut akan dihapus permanen:');
-      });
-
-      // Tombol Reset Semua Data
-      document.getElementById('btn-clear-all-data').addEventListener('click', function () {
-        const finished = getFinishedStudents();
-        const active = getActiveStudents();
-        if (finished.length === 0 && active.length === 0) {
-          showToast('Tidak ada data untuk dihapus.', 'info');
-          return;
-        }
-        pendingDeleteAction = {
-          type: 'all',
-          ids: [],
-          labels: [`Seluruh data ujian (${finished.length} selesai, ${active.length} aktif)`]
-        };
-        openDeleteConfirmModal('Reset Seluruh Data CBT?', 'Semua riwayat pengerjaan dan sesi aktif akan dikosongkan:');
-      });
-
-      // Tombol Bersihkan Duplikat Manual
-      document.getElementById('btn-deduplicate-manual').addEventListener('click', function () {
-        const finished = getFinishedStudents();
-        const seen = new Set();
-        const unique = [];
-        let removedCount = 0;
-
-        for (const item of finished) {
-          const key = getStudentIdentityKey(item.name, item.className);
-          if (!seen.has(key)) {
-            seen.add(key);
-            unique.push(item);
+              </tr>`;
           } else {
-            removedCount += 1;
+            activeTbody.innerHTML = activeList.map(st => {
+              const secBadge = st.violations > 0
+                ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700">${st.violations}x Pelanggaran</span>`
+                : `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">Aman (0/3)</span>`;
+              return `
+                <tr class="hover:bg-slate-50/80 transition">
+                  <td class="py-3.5 px-5 font-semibold text-slate-900">${escapeHtml(st.name)}</td>
+                  <td class="py-3.5 px-4 font-mono-code text-xs font-bold text-sky-700">${escapeHtml(st.className)}</td>
+                  <td class="py-3.5 px-4 text-xs text-slate-600">${escapeHtml(st.startedAt)}</td>
+                  <td class="py-3.5 px-4 font-mono-code text-xs text-slate-600">No.1: ${st.q1Chars} krk • No.2: ${st.q2Chars} krk</td>
+                  <td class="py-3.5 px-4">${secBadge}</td>
+                  <td class="py-3.5 px-5 text-right">
+                    <button type="button" data-remove-active="${escapeHtml(st.sessionId)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition cursor-pointer">
+                      Hapus Sesi
+                    </button>
+                  </td>
+                </tr>`;
+            }).join('');
           }
         }
 
-        if (removedCount === 0) {
-          showToast('Tidak ditemukan data ganda.', 'info');
-        } else {
-          saveFinishedStudents(unique);
-          renderTeacherDashboard();
-          showToast(`${removedCount} data pengerjaan ganda berhasil dibersihkan.`, 'success');
-        }
-      });
+        // Render Tabel Siswa Selesai
+        const filteredFinished = finishedList.filter(st => {
+          if (!searchQuery) return true;
+          return st.name.toLowerCase().includes(searchQuery) || st.className.toLowerCase().includes(searchQuery);
+        });
 
-      // Modal Konfirmasi Hapus
-      function openDeleteConfirmModal(title, desc) {
-        if (!pendingDeleteAction) return;
-        document.getElementById('delete-modal-title').textContent = title;
-        document.getElementById('delete-modal-desc').textContent = desc;
-        const listBox = document.getElementById('delete-modal-target-list');
-        listBox.innerHTML = pendingDeleteAction.labels.map(lbl => `<div>• ${escapeHtml(lbl)}</div>`).join('');
-        document.getElementById('modal-confirm-delete').classList.remove('hidden');
+        // Sinkronkan checkbox yang masih valid
+        const validIds = new Set(filteredFinished.map(s => s.id));
+        selectedFinishedIds.forEach(id => {
+          if (!validIds.has(id)) selectedFinishedIds.delete(id);
+        });
+        updateBulkDeleteButtonUI(filteredFinished.length);
+
+        const finishedTbody = document.getElementById('table-finished-students');
+        if (finishedTbody) {
+          if (!filteredFinished.length) {
+            finishedTbody.innerHTML = `
+              <tr>
+                <td colspan="8" class="py-10 text-center text-xs sm:text-sm text-slate-400">
+                  Belum ada data hasil pengerjaan siswa yang tersimpan.
+                </td>
+              </tr>`;
+          } else {
+            finishedTbody.innerHTML = filteredFinished.map(st => {
+              const isChecked = selectedFinishedIds.has(st.id) ? 'checked' : '';
+              const secHtml = st.disqualified
+                ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-600 text-white">Diskualifikasi (${st.violations}x)</span>`
+                : st.violations > 0
+                  ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">${st.violations}x Peringatan</span>`
+                  : `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">Aman</span>`;
+
+              const resubBadge = st.replacedPrevious
+                ? `<span class="mt-1 inline-block px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-semibold">Re-submit (Pengerjaan ke-1 otomatis dihapus)</span>`
+                : '';
+
+              const finalScoreColor = st.finalScore >= 75 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-amber-700 bg-amber-50 border-amber-200';
+
+              return `
+                <tr class="hover:bg-slate-50/90 transition">
+                  <td class="py-3.5 pl-5 pr-2">
+                    <input type="checkbox" data-select-finished="${escapeHtml(st.id)}" ${isChecked} class="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer" />
+                  </td>
+                  <td class="py-3.5 px-4">
+                    <div class="font-bold text-slate-900">${escapeHtml(st.name)}</div>
+                    ${resubBadge}
+                  </td>
+                  <td class="py-3.5 px-4 font-mono-code text-xs font-bold text-sky-700">${escapeHtml(st.className)}</td>
+                  <td class="py-3.5 px-4 text-xs text-slate-600">${escapeHtml(st.submittedAt)}</td>
+                  <td class="py-3.5 px-4">${secHtml}</td>
+                  <td class="py-3.5 px-4 font-mono-code text-xs font-semibold text-slate-600">${st.autoScore}</td>
+                  <td class="py-3.5 px-4">
+                    <span class="px-2.5 py-1 rounded-lg border font-mono-code text-sm font-extrabold ${finalScoreColor}">${st.finalScore}</span>
+                  </td>
+                  <td class="py-3.5 px-5 text-right">
+                    <div class="inline-flex items-center justify-end gap-2">
+                      <button type="button" data-grade-student="${escapeHtml(st.id)}" class="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+                        Cek Jawaban
+                      </button>
+                      <button type="button" data-delete-student="${escapeHtml(st.id)}" title="Hapus Data Siswa Ini" class="p-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 transition cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                        </svg>
+                      </button>
+                    </div>
+                  </td>
+                </tr>`;
+            }).join('');
+          }
+        }
       }
 
-      function closeDeleteConfirmModal() {
-        document.getElementById('modal-confirm-delete').classList.add('hidden');
-        pendingDeleteAction = null;
+      function updateBulkDeleteButtonUI(totalFilteredCount) {
+        const btnDelSelected = document.getElementById('btn-delete-selected');
+        const countSpan = document.getElementById('selected-delete-count');
+        const selectAllCheckbox = document.getElementById('checkbox-select-all-finished');
+
+        if (countSpan) countSpan.textContent = selectedFinishedIds.size;
+        if (btnDelSelected) {
+          if (selectedFinishedIds.size > 0) btnDelSelected.classList.remove('hidden');
+          else btnDelSelected.classList.add('hidden');
+        }
+        if (selectAllCheckbox) {
+          selectAllCheckbox.checked = totalFilteredCount > 0 && selectedFinishedIds.size === totalFilteredCount;
+        }
       }
 
-      document.getElementById('btn-close-delete-modal').addEventListener('click', closeDeleteConfirmModal);
-      document.getElementById('btn-cancel-delete-modal').addEventListener('click', closeDeleteConfirmModal);
-      document.getElementById('btn-execute-delete').addEventListener('click', function () {
-        if (!pendingDeleteAction) return;
-        if (pendingDeleteAction.type === 'active') {
-          const idSet = new Set(pendingDeleteAction.ids);
-          saveActiveStudents(getActiveStudents().filter(s => !idSet.has(s.id)));
-        } else if (pendingDeleteAction.type === 'finished') {
-          const idSet = new Set(pendingDeleteAction.ids);
-          saveFinishedStudents(getFinishedStudents().filter(s => !idSet.has(s.id)));
-          pendingDeleteAction.ids.forEach(id => selectedFinishedIds.delete(id));
-        } else if (pendingDeleteAction.type === 'all') {
-          saveActiveStudents([]);
-          saveFinishedStudents([]);
-          selectedFinishedIds.clear();
-        }
-        closeDeleteConfirmModal();
-        renderTeacherDashboard();
-        showToast('Data berhasil dihapus.', 'success');
-      });
-
-      // Modal Cek Jawaban & Koreksi Manual
       function openManualGradingModal(studentId) {
-        const stu = getFinishedStudents().find(s => s.id === studentId);
-        if (!stu) return;
-        currentlyGradingStudentId = studentId;
+        const finishedList = getFinishedStudents();
+        const student = finishedList.find(s => s.id === studentId);
+        if (!student) return;
 
-        document.getElementById('grade-modal-student-info').textContent = `${stu.name} • ${stu.className} (Selesai: ${stu.finishTime})`;
-        const secEl = document.getElementById('grade-modal-security-status');
-        const logsEl = document.getElementById('grade-modal-violation-logs');
-        if ((stu.violations || 0) === 0) {
-          secEl.textContent = 'Aman (0 Pelanggaran)';
-          secEl.className = 'font-semibold text-emerald-700';
-          logsEl.textContent = 'Tidak ada aktivitas mencurigakan selama ujian.';
+        currentGradingStudentId = student.id;
+        document.getElementById('grade-modal-student-info').textContent = `${student.name} • ${student.className} • Selesai pukul ${student.submittedAt}`;
+
+        const secStatus = document.getElementById('grade-modal-security-status');
+        const secLogs = document.getElementById('grade-modal-violation-logs');
+        if (student.disqualified) {
+          secStatus.className = 'font-bold text-red-600';
+          secStatus.textContent = `Diskualifikasi (${student.violations} Pelanggaran)`;
+        } else if (student.violations > 0) {
+          secStatus.className = 'font-bold text-amber-600';
+          secStatus.textContent = `${student.violations}x Peringatan Keamanan`;
         } else {
-          secEl.textContent = `Terdeteksi ${stu.violations}x Pelanggaran (${stu.finishReason || '-'})`;
-          secEl.className = 'font-semibold text-red-600';
-          logsEl.textContent = (stu.violationLogs || []).join(' | ');
+          secStatus.className = 'font-bold text-emerald-700';
+          secStatus.textContent = 'Aman (0 Pelanggaran)';
         }
+        secLogs.textContent = (student.violationLogs && student.violationLogs.length)
+          ? student.violationLogs.join(' | ')
+          : 'Tidak ada log pelanggaran.';
 
-        document.getElementById('grade-modal-auto-notes').textContent = stu.analysisSummary || '-';
-        document.getElementById('grade-modal-q1-auto').textContent = `Skor Sistem: ${stu.score1 || 0}/50`;
-        document.getElementById('grade-modal-q2-auto').textContent = `Skor Sistem: ${stu.score2 || 0}/50`;
-        document.getElementById('grade-modal-q1-text').textContent = stu.answer1 || '(Kosong)';
-        document.getElementById('grade-modal-q2-text').textContent = stu.answer2 || '(Kosong)';
-        document.getElementById('input-manual-score').value = stu.finalScore;
-        document.getElementById('input-teacher-feedback').value = stu.teacherFeedback || '';
+        document.getElementById('grade-modal-auto-notes').textContent = student.autoNotes || '-';
+        document.getElementById('grade-modal-q1-auto').textContent = `Skor Sistem: ${student.autoScore1}/50`;
+        document.getElementById('grade-modal-q2-auto').textContent = `Skor Sistem: ${student.autoScore2}/50`;
+        document.getElementById('grade-modal-q1-text').textContent = student.answer1 || '(Kosong)';
+        document.getElementById('grade-modal-q2-text').textContent = student.answer2 || '(Kosong)';
+        document.getElementById('input-manual-score').value = student.finalScore;
+        document.getElementById('input-teacher-feedback').value = student.teacherFeedback || '';
 
         document.getElementById('modal-manual-grading').classList.remove('hidden');
       }
 
-      function closeManualGradingModal() {
-        document.getElementById('modal-manual-grading').classList.add('hidden');
-        currentlyGradingStudentId = null;
+      function openDeleteConfirmationModal({ title, desc, items, onConfirm }) {
+        document.getElementById('delete-modal-title').textContent = title;
+        document.getElementById('delete-modal-desc').textContent = desc;
+        const listEl = document.getElementById('delete-modal-target-list');
+        listEl.innerHTML = items.map(txt => `<div>• ${escapeHtml(txt)}</div>`).join('');
+        pendingDeleteAction = onConfirm;
+        document.getElementById('modal-confirm-delete').classList.remove('hidden');
       }
 
-      document.getElementById('btn-close-grade-modal').addEventListener('click', closeManualGradingModal);
-      document.getElementById('btn-cancel-grade-modal').addEventListener('click', closeManualGradingModal);
-      document.getElementById('btn-save-manual-grade').addEventListener('click', function () {
-        if (!currentlyGradingStudentId) return;
-        const rawScore = Number(document.getElementById('input-manual-score').value);
-        if (Number.isNaN(rawScore) || rawScore < 0 || rawScore > 100) {
-          showToast('Masukkan nilai valid antara 0 hingga 100.', 'warning');
-          return;
-        }
-        const feedback = (document.getElementById('input-teacher-feedback').value || '').trim();
-        const finished = getFinishedStudents();
-        const idx = finished.findIndex(s => s.id === currentlyGradingStudentId);
-        if (idx >= 0) {
-          finished[idx].finalScore = Math.round(rawScore);
-          finished[idx].teacherFeedback = feedback;
-          saveFinishedStudents(finished);
-        }
-        closeManualGradingModal();
-        renderTeacherDashboard();
-        showToast('Perubahan nilai manual berhasil disimpan.', 'success');
-      });
-
-      // Modal Panduan Google Sheets & Panduan Kunci HP
-      document.getElementById('btn-gsheet-guide').addEventListener('click', () => {
-        document.getElementById('modal-gsheet-guide').classList.remove('hidden');
-      });
-      document.getElementById('btn-close-gsheet-modal').addEventListener('click', () => {
-        document.getElementById('modal-gsheet-guide').classList.add('hidden');
-      });
-      document.getElementById('btn-ok-gsheet-modal').addEventListener('click', () => {
-        document.getElementById('modal-gsheet-guide').classList.add('hidden');
-      });
-
-      document.getElementById('btn-mobile-lock-guide').addEventListener('click', () => {
-        document.getElementById('modal-mobile-lock-guide').classList.remove('hidden');
-      });
-      document.getElementById('btn-close-mobile-guide').addEventListener('click', () => {
-        document.getElementById('modal-mobile-lock-guide').classList.add('hidden');
-      });
-      document.getElementById('btn-ok-mobile-guide').addEventListener('click', () => {
-        document.getElementById('modal-mobile-lock-guide').classList.add('hidden');
-      });
-
-      // Muat Data Simulasi
-      document.getElementById('btn-seed-demo').addEventListener('click', function () {
-        const demoFinished = [
-          {
-            id: 'DEMO-1',
-            identityKey: getStudentIdentityKey('Rafi Pratama', 'X-TJKT 1'),
-            name: 'Rafi Pratama',
-            className: 'X-TJKT 1',
-            startTime: '08:01:10',
-            finishTime: '08:14:25',
-            finishReason: 'Selesai Normal oleh Siswa',
-            violations: 0,
-            violationLogs: [],
-            answer1: 'MULAI STRUKTUR HTML\n  BUAT kotak input harga belanja\n  BUAT tombol Hitung Bayar\n  BUAT area teks hasil\nAKHIR HTML\nMULAI CSS\n  ATUR warna teks hijau jika diskon\n  ATUR warna teks hitam jika normal\nAKHIR CSS',
-            answer2: 'Struktur kontrol: Percabangan (JIKA - MAKA - SELAIN ITU)\nMULAI HITUNG\n  BACA total_belanja\n  JIKA total_belanja >= 20000 MAKA\n    bayar = total_belanja - (10% * total_belanja)\n    TAMPILKAN bayar warna hijau\n  SELAIN ITU\n    bayar = total_belanja\n    TAMPILKAN bayar warna hitam\n  AKHIR JIKA\nAKHIR HITUNG',
-            score1: 50,
-            score2: 50,
-            autoScore: 100,
-            finalScore: 100,
-            analysisSummary: 'No.1: Komponen HTML terdeteksi. Aturan warna CSS terdeteksi. No.2: Struktur percabangan tepat. Syarat Rp20.000 & diskon 10% terpenuhi.',
-            teacherFeedback: '',
-            replacedPrevious: false,
-            attemptNumber: 1
-          },
-          {
-            id: 'DEMO-2',
-            identityKey: getStudentIdentityKey('Siti Aminah', 'X-TJKT 2'),
-            name: 'Siti Aminah',
-            className: 'X-TJKT 2',
-            startTime: '08:03:00',
-            finishTime: '08:18:40',
-            finishReason: 'Selesai Normal oleh Siswa',
-            violations: 1,
-            violationLogs: ['[08:10:12] Meminimalkan browser atau berpindah tab/aplikasi.'],
-            answer1: 'MULAI\n  BUAT input harga dan tombol hitung bayar\nAKHIR',
-            answer2: 'JIKA belanja >= 20000 MAKA dapat diskon 10% warna hijau SELAIN ITU harga normal hitam',
-            score1: 20,
-            score2: 40,
-            autoScore: 60,
-            finalScore: 60,
-            analysisSummary: 'No.1: Komponen HTML terdeteksi. Aturan tampilan CSS belum lengkap. No.2: Struktur percabangan tepat. Syarat Rp20.000 & diskon 10% terpenuhi.',
-            teacherFeedback: '',
-            replacedPrevious: false,
-            attemptNumber: 1
-          }
-        ];
-
-        const existing = getFinishedStudents();
-        const merged = [...demoFinished, ...existing];
+      function deduplicateFinishedRecords() {
+        const list = getFinishedStudents();
         const seen = new Set();
-        const deduped = [];
-        for (const item of merged) {
-          const k = getStudentIdentityKey(item.name, item.className);
-          if (!seen.has(k)) {
-            seen.add(k);
-            deduped.push(item);
+        const cleaned = [];
+        let removedCount = 0;
+
+        // Karena data terbaru selalu ditaruh di urutan teratas (unshift), pertahankan yang paling atas
+        for (const item of list) {
+          const key = normalizeStudentKey(item.name, item.className);
+          if (seen.has(key)) {
+            removedCount += 1;
+          } else {
+            seen.add(key);
+            cleaned.push(item);
           }
         }
-        saveFinishedStudents(deduped);
-        renderTeacherDashboard();
-        showToast('Data simulasi siswa berhasil dimuat.', 'success');
-      });
 
-      // Export CSV
-      document.getElementById('btn-export-csv').addEventListener('click', function () {
-        const finished = getFinishedStudents();
-        if (finished.length === 0) {
-          showToast('Belum ada data nilai siswa untuk di-export.', 'warning');
+        if (removedCount > 0) {
+          saveFinishedStudents(cleaned);
+          renderTeacherDashboard();
+          showToast(`Berhasil membersihkan ${removedCount} data duplikat lama.`, 'success');
+        } else {
+          showToast('Tidak ditemukan data siswa duplikat.', 'info');
+        }
+      }
+
+      function exportResultsToCSV() {
+        const list = getFinishedStudents();
+        if (!list.length) {
+          showToast('Belum ada data siswa selesai untuk diekspor.', 'warning');
           return;
         }
-        const headers = ['Nama Siswa', 'Kelas', 'Mulai', 'Selesai', 'Pelanggaran', 'Nilai Otomatis', 'Nilai Akhir', 'Catatan Guru', 'Jawaban 1', 'Jawaban 2'];
-        const rows = finished.map(s => [
+        const headers = ['Nama Siswa', 'Kelas', 'Waktu Selesai', 'Pelanggaran', 'Nilai Otomatis', 'Nilai Akhir', 'Catatan Guru', 'Jawaban No 1', 'Jawaban No 2'];
+        const rows = list.map(s => [
           s.name,
           s.className,
-          s.startTime || '',
-          s.finishTime || '',
-          s.violations || 0,
-          s.autoScore || 0,
-          s.finalScore || 0,
+          s.submittedAt,
+          s.violations,
+          s.autoScore,
+          s.finalScore,
           s.teacherFeedback || '',
-          (s.answer1 || '').replace(/\n/g, ' | '),
-          (s.answer2 || '').replace(/\n/g, ' | ')
-        ]);
+          (s.answer1 || '').replace(/\r?\n/g, ' | '),
+          (s.answer2 || '').replace(/\r?\n/g, ' | ')
+        ].map(val => `"${String(val).replace(/"/g, '""')}"`).join(','));
 
-        const csvContent = [headers, ...rows]
-          .map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-          .join('\n');
-
-        const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+        const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Hasil_Remedial_KKA_${new Date().toISOString().slice(0, 10)}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Hasil_Remedial_KKA_KelasX_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
         URL.revokeObjectURL(url);
-        showToast('File CSV berhasil diunduh.', 'success');
-      });
+        showToast('File CSV hasil remedial berhasil diunduh.', 'success');
+      }
 
-      // Pintasan URL ?guru=1 untuk langsung membuka modal login guru
-      try {
+      function loadDemoSimulationData() {
+        const existing = getFinishedStudents();
+        const demos = [
+          {
+            id: 'SUB-DEMO-1',
+            name: 'Rizky Pratama',
+            className: 'X-TJKT 1',
+            submittedAt: '09:14:22',
+            timestamp: Date.now() - 300000,
+            answer1: 'MULAI STRUKTUR HALAMAN (HTML)\n  BUAT kotak_input_belanja\n  BUAT tombol_hitung DENGAN LABEL "Hitung Bayar"\n  BUAT teks_hasil\nAKHIR STRUKTUR\n\nMULAI ATURAN TAMPILAN (CSS)\n  ATUR warna_teks_diskon = hijau\n  ATUR warna_teks_normal = hitam\nAKHIR TAMPILAN',
+            answer2: 'Struktur kontrol: Percabangan (JIKA - MAKA - SELAIN ITU)\n\nMULAI LOGIKA HITUNG\n  BACA total_belanja DARI kotak_input_belanja\n  JIKA total_belanja >= 20000 MAKA\n    total_bayar = total_belanja - (10% * total_belanja)\n    TAMPILKAN total_bayar DENGAN warna hijau\n  SELAIN ITU\n    total_bayar = total_belanja\n    TAMPILKAN total_bayar DENGAN warna hitam\n  AKHIR JIKA\nAKHIR LOGIKA',
+            autoScore1: 50,
+            autoScore2: 50,
+            autoScore: 100,
+            finalScore: 100,
+            autoNotes: 'No.1: Konsep HTML, CSS & struktur pseudocode terpenuhi. No.2: Logika percabangan syarat >=20.000 & diskon 10% tepat.',
+            teacherFeedback: '',
+            violations: 0,
+            violationLogs: [],
+            disqualified: false,
+            replacedPrevious: false
+          },
+          {
+            id: 'SUB-DEMO-2',
+            name: 'Siti Nurhaliza',
+            className: 'X-TJKT 2',
+            submittedAt: '09:18:05',
+            timestamp: Date.now() - 120000,
+            answer1: 'MULAI HTML\n  BUAT input harga dan tombol Hitung Bayar\nAKHIR HTML\nMULAI CSS\n  ATUR warna hijau jika diskon dan hitam jika normal\nAKHIR CSS',
+            answer2: 'Menggunakan kondisi JIKA\nJIKA total >= 20000 MAKA\n  bayar = total - (10% * total)\nAKHIR JIKA',
+            autoScore1: 50,
+            autoScore2: 40,
+            autoScore: 90,
+            finalScore: 90,
+            autoNotes: 'No.1: Konsep HTML, CSS & struktur pseudocode terpenuhi. No.2: Logika percabangan syarat >=20.000 & diskon 10% tepat.',
+            teacherFeedback: '',
+            violations: 1,
+            violationLogs: ['[09:12:10] Kehilangan fokus layar ujian (Alt+Tab / Panel Notifikasi / Split-Screen).'],
+            disqualified: false,
+            replacedPrevious: true
+          }
+        ];
+        saveFinishedStudents([...demos, ...existing]);
+        renderTeacherDashboard();
+        showToast('2 data simulasi siswa berhasil dimuat ke tabel.', 'success');
+      }
+
+      // =====================================================================
+      // LOGIN GURU & ANTI-BRUTE FORCE
+      // =====================================================================
+      function openTeacherLoginModal() {
+        const modal = document.getElementById('modal-teacher-login');
+        const pinInput = document.getElementById('input-teacher-pin');
+        if (modal) modal.classList.remove('hidden');
+        if (pinInput) {
+          pinInput.value = '';
+          setTimeout(() => pinInput.focus(), 60);
+        }
+      }
+
+      function enterTeacherDashboard() {
+        document.getElementById('modal-teacher-login')?.classList.add('hidden');
+        switchView('view-teacher-dashboard');
+        renderTeacherDashboard();
+        clearInterval(dashboardRefreshInterval);
+        dashboardRefreshInterval = setInterval(renderTeacherDashboard, 3000);
+      }
+
+      function updateTeacherLockoutUI() {
+        const noticeEl = document.getElementById('teacher-lockout-notice');
+        const pinInput = document.getElementById('input-teacher-pin');
+        if (!noticeEl || !pinInput) return;
+
+        const now = Date.now();
+        if (teacherLockoutUntil > now) {
+          const leftSec = Math.ceil((teacherLockoutUntil - now) / 1000);
+          noticeEl.classList.remove('hidden');
+          noticeEl.textContent = `Terlalu banyak percobaan salah. Login dikunci selama ${leftSec} detik.`;
+          pinInput.disabled = true;
+        } else {
+          noticeEl.classList.add('hidden');
+          pinInput.disabled = false;
+          clearInterval(lockoutCountdownInterval);
+        }
+      }
+
+      // =====================================================================
+      // INISIALISASI EVENT LISTENERS UTAMA
+      // =====================================================================
+      function initApp() {
+        setupSecurityListeners();
+
+        // Form Login Siswa
+        const studentForm = document.getElementById('student-login-form');
+        if (studentForm) {
+          studentForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const nameVal = (document.getElementById('input-student-name')?.value || '').trim();
+            const classVal = (document.getElementById('input-student-class')?.value || '').trim().toUpperCase();
+
+            if (nameVal.length < 3) {
+              showToast('Masukkan nama lengkap siswa minimal 3 karakter.', 'warning');
+              return;
+            }
+            if (!/^X-TJKT\s+[A-Z0-9]+$/i.test(classVal)) {
+              showToast('Format kelas wajib diawali X-TJKT diikuti nomor/kode kelas (contoh: X-TJKT 1).', 'warning');
+              return;
+            }
+            startStudentExam(nameVal, classVal);
+          });
+        }
+
+        // Tombol Kembali ke Layar Penuh saat Peringatan Pelanggaran
+        document.getElementById('btn-resume-fullscreen')?.addEventListener('click', async () => {
+          await enterFullscreenSafe();
+          isExamLockedByViolation = false;
+          document.getElementById('security-lock-overlay')?.classList.add('hidden');
+        });
+
+        // Tombol Trigger Selesai Ujian & Konfirmasi
+        document.getElementById('btn-trigger-submit')?.addEventListener('click', () => {
+          const a1 = (document.getElementById('answer-q1')?.value || '').trim();
+          const a2 = (document.getElementById('answer-q2')?.value || '').trim();
+          const warnEmpty = document.getElementById('submit-warning-empty');
+          if (warnEmpty) {
+            if (a1.length < 15 || a2.length < 15) warnEmpty.classList.remove('hidden');
+            else warnEmpty.classList.add('hidden');
+          }
+          document.getElementById('modal-confirm-submit')?.classList.remove('hidden');
+        });
+
+        document.getElementById('btn-cancel-submit')?.addEventListener('click', () => {
+          document.getElementById('modal-confirm-submit')?.classList.add('hidden');
+        });
+
+        document.getElementById('btn-confirm-submit')?.addEventListener('click', () => {
+          finalizeAndSubmitExam(false);
+        });
+
+        document.getElementById('btn-back-home')?.addEventListener('click', () => {
+          switchView('view-student-login');
+        });
+
+        // Tombol & Form Login Guru
+        document.getElementById('btn-open-teacher-login')?.addEventListener('click', openTeacherLoginModal);
+        document.getElementById('btn-close-teacher-modal')?.addEventListener('click', () => {
+          document.getElementById('modal-teacher-login')?.classList.add('hidden');
+        });
+        document.getElementById('btn-cancel-teacher-login')?.addEventListener('click', () => {
+          document.getElementById('modal-teacher-login')?.classList.add('hidden');
+        });
+
+        const teacherLoginForm = document.getElementById('teacher-login-form');
+        if (teacherLoginForm) {
+          teacherLoginForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (Date.now() < teacherLockoutUntil) {
+              updateTeacherLockoutUI();
+              return;
+            }
+
+            const enteredPin = (document.getElementById('input-teacher-pin')?.value || '').trim();
+            if (!enteredPin) return;
+
+            const [enteredHash, expectedHash] = await Promise.all([
+              sha256Hex(enteredPin),
+              sha256Hex(_getExpectedPin())
+            ]);
+
+            if (enteredHash === expectedHash) {
+              failedTeacherAttempts = 0;
+              teacherLockoutUntil = 0;
+              enterTeacherDashboard();
+            } else {
+              failedTeacherAttempts += 1;
+              document.getElementById('input-teacher-pin').value = '';
+              if (failedTeacherAttempts >= MAX_LOGIN_ATTEMPTS) {
+                teacherLockoutUntil = Date.now() + LOGIN_LOCKOUT_SECONDS * 1000;
+                failedTeacherAttempts = 0;
+                updateTeacherLockoutUI();
+                clearInterval(lockoutCountdownInterval);
+                lockoutCountdownInterval = setInterval(updateTeacherLockoutUI, 1000);
+              } else {
+                showToast(`PIN salah! Sisa percobaan: ${MAX_LOGIN_ATTEMPTS - failedTeacherAttempts}x.`, 'danger');
+              }
+            }
+          });
+        }
+
+        // Kontrol Dashboard Guru
+        document.getElementById('btn-teacher-logout')?.addEventListener('click', () => {
+          clearInterval(dashboardRefreshInterval);
+          switchView('view-student-login');
+        });
+
+        document.getElementById('btn-seed-demo')?.addEventListener('click', loadDemoSimulationData);
+        document.getElementById('btn-export-csv')?.addEventListener('click', exportResultsToCSV);
+        document.getElementById('btn-deduplicate-manual')?.addEventListener('click', deduplicateFinishedRecords);
+
+        document.getElementById('filter-student-search')?.addEventListener('input', renderTeacherDashboard);
+
+        // Modal Panduan Google Sheets & Panduan Kunci HP
+        document.getElementById('btn-gsheet-guide')?.addEventListener('click', () => {
+          document.getElementById('modal-gsheet-guide')?.classList.remove('hidden');
+        });
+        ['btn-close-gsheet-modal', 'btn-ok-gsheet-modal'].forEach(id => {
+          document.getElementById(id)?.addEventListener('click', () => {
+            document.getElementById('modal-gsheet-guide')?.classList.add('hidden');
+          });
+        });
+
+        document.getElementById('btn-mobile-lock-guide')?.addEventListener('click', () => {
+          document.getElementById('modal-mobile-lock-guide')?.classList.remove('hidden');
+        });
+        ['btn-close-mobile-guide', 'btn-ok-mobile-guide'].forEach(id => {
+          document.getElementById(id)?.addEventListener('click', () => {
+            document.getElementById('modal-mobile-lock-guide')?.classList.add('hidden');
+          });
+        });
+
+        // Delegasi Event Tabel Dashboard (Cek Jawaban, Hapus Satuan, Checkbox Massal, Hapus Sesi Aktif)
+        document.getElementById('table-active-students')?.addEventListener('click', (e) => {
+          const btnRemove = e.target.closest('[data-remove-active]');
+          if (!btnRemove) return;
+          const sid = btnRemove.getAttribute('data-remove-active');
+          removeActiveSession(sid);
+          renderTeacherDashboard();
+          showToast('Sesi siswa aktif telah dihapus.', 'info');
+        });
+
+        document.getElementById('table-finished-students')?.addEventListener('click', (e) => {
+          const btnGrade = e.target.closest('[data-grade-student]');
+          if (btnGrade) {
+            openManualGradingModal(btnGrade.getAttribute('data-grade-student'));
+            return;
+          }
+
+          const btnDelSingle = e.target.closest('[data-delete-student]');
+          if (btnDelSingle) {
+            const subId = btnDelSingle.getAttribute('data-delete-student');
+            const targetStudent = getFinishedStudents().find(s => s.id === subId);
+            if (!targetStudent) return;
+            openDeleteConfirmationModal({
+              title: 'Hapus Hasil Siswa',
+              desc: 'Anda akan menghapus data hasil pengerjaan siswa berikut:',
+              items: [`${targetStudent.name} (${targetStudent.className}) — Nilai: ${targetStudent.finalScore}`],
+              onConfirm: () => {
+                const updated = getFinishedStudents().filter(s => s.id !== subId);
+                saveFinishedStudents(updated);
+                selectedFinishedIds.delete(subId);
+                renderTeacherDashboard();
+                showToast(`Data ${targetStudent.name} berhasil dihapus.`, 'success');
+              }
+            });
+          }
+        });
+
+        document.getElementById('table-finished-students')?.addEventListener('change', (e) => {
+          const cb = e.target.closest('[data-select-finished]');
+          if (!cb) return;
+          const subId = cb.getAttribute('data-select-finished');
+          if (cb.checked) selectedFinishedIds.add(subId);
+          else selectedFinishedIds.delete(subId);
+          renderTeacherDashboard();
+        });
+
+        document.getElementById('checkbox-select-all-finished')?.addEventListener('change', (e) => {
+          const searchQuery = (document.getElementById('filter-student-search')?.value || '').trim().toLowerCase();
+          const filtered = getFinishedStudents().filter(st => {
+            if (!searchQuery) return true;
+            return st.name.toLowerCase().includes(searchQuery) || st.className.toLowerCase().includes(searchQuery);
+          });
+          if (e.target.checked) filtered.forEach(s => selectedFinishedIds.add(s.id));
+          else selectedFinishedIds.clear();
+          renderTeacherDashboard();
+        });
+
+        document.getElementById('btn-delete-selected')?.addEventListener('click', () => {
+          if (!selectedFinishedIds.size) return;
+          const allList = getFinishedStudents();
+          const targets = allList.filter(s => selectedFinishedIds.has(s.id));
+          openDeleteConfirmationModal({
+            title: `Hapus ${targets.length} Data Terpilih`,
+            desc: 'Data hasil pengerjaan siswa berikut akan dihapus permanen:',
+            items: targets.map(t => `${t.name} (${t.className})`),
+            onConfirm: () => {
+              const remaining = allList.filter(s => !selectedFinishedIds.has(s.id));
+              saveFinishedStudents(remaining);
+              selectedFinishedIds.clear();
+              renderTeacherDashboard();
+              showToast(`${targets.length} data siswa terpilih berhasil dihapus.`, 'success');
+            }
+          });
+        });
+
+        document.getElementById('btn-clear-all-data')?.addEventListener('click', () => {
+          const allList = getFinishedStudents();
+          if (!allList.length) {
+            showToast('Tidak ada data untuk direset.', 'info');
+            return;
+          }
+          openDeleteConfirmationModal({
+            title: 'Reset Seluruh Data Evaluasi',
+            desc: 'Semua data hasil ujian siswa yang tersimpan di dashboard ini akan dihapus:',
+            items: [`Total ${allList.length} data siswa selesai`],
+            onConfirm: () => {
+              saveFinishedStudents([]);
+              selectedFinishedIds.clear();
+              renderTeacherDashboard();
+              showToast('Seluruh data evaluasi berhasil direset.', 'success');
+            }
+          });
+        });
+
+        // Modal Konfirmasi Hapus
+        ['btn-close-delete-modal', 'btn-cancel-delete-modal'].forEach(id => {
+          document.getElementById(id)?.addEventListener('click', () => {
+            document.getElementById('modal-confirm-delete')?.classList.add('hidden');
+            pendingDeleteAction = null;
+          });
+        });
+
+        document.getElementById('btn-execute-delete')?.addEventListener('click', () => {
+          if (typeof pendingDeleteAction === 'function') pendingDeleteAction();
+          document.getElementById('modal-confirm-delete')?.classList.add('hidden');
+          pendingDeleteAction = null;
+        });
+
+        // Modal Koreksi Manual Guru
+        ['btn-close-grade-modal', 'btn-cancel-grade-modal'].forEach(id => {
+          document.getElementById(id)?.addEventListener('click', () => {
+            document.getElementById('modal-manual-grading')?.classList.add('hidden');
+            currentGradingStudentId = null;
+          });
+        });
+
+        document.getElementById('btn-save-manual-grade')?.addEventListener('click', () => {
+          if (!currentGradingStudentId) return;
+          const rawScore = Number(document.getElementById('input-manual-score')?.value);
+          if (isNaN(rawScore) || rawScore < 0 || rawScore > 100) {
+            showToast('Nilai manual harus berada di antara 0 sampai 100.', 'warning');
+            return;
+          }
+          const feedback = (document.getElementById('input-teacher-feedback')?.value || '').trim();
+          const list = getFinishedStudents();
+          const idx = list.findIndex(s => s.id === currentGradingStudentId);
+          if (idx >= 0) {
+            list[idx].finalScore = Math.round(rawScore);
+            list[idx].teacherFeedback = feedback;
+            saveFinishedStudents(list);
+            renderTeacherDashboard();
+            showToast('Perubahan nilai manual berhasil disimpan.', 'success');
+          }
+          document.getElementById('modal-manual-grading')?.classList.add('hidden');
+          currentGradingStudentId = null;
+        });
+
+        // Pintasan URL ?guru=1 untuk langsung membuka modal login guru
         const params = new URLSearchParams(window.location.search);
         if (params.get('guru') === '1') {
           openTeacherLoginModal();
         }
-      } catch (e) {}
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initApp);
+      } else {
+        initApp();
+      }
     })();
   </script>
 </body>
