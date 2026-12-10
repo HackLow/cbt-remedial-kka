@@ -475,11 +475,17 @@
           </div>
           <div>
             <h1 class="text-base sm:text-lg font-extrabold tracking-tight">Dashboard Pengawas &amp; Koreksi KKA</h1>
-            <p class="text-xs text-slate-400">Monitoring Real-Time • Koreksi Otomatis Pseudocode &amp; Verifikasi Manual</p>
+            <p class="text-xs text-slate-400">Monitoring Real-Time • Koreksi Otomatis Pseudocode &amp; Sinkronisasi Google Sheets</p>
           </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-sync-gsheet" type="button" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-xs font-bold text-white transition flex items-center gap-1.5 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+            Tarik dari Sheets
+          </button>
           <button id="btn-seed-demo" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-sky-300 transition cursor-pointer">
             + Muat Data Simulasi
           </button>
@@ -574,7 +580,7 @@
         <div class="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-sm sm:text-base font-bold text-slate-900">Daftar Siswa Selesai &amp; Hasil Koreksi</h2>
-            <p class="text-xs text-slate-500">Deduplikasi otomatis aktif: pengerjaan pertama dihapus otomatis jika siswa mengirim 2x.</p>
+            <p class="text-xs text-slate-500">Terhubung ke Google Sheets (<span class="text-emerald-600 font-semibold">Aktif</span>) • Deduplikasi otomatis aktif.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button id="btn-deduplicate-manual" type="button" class="px-3 py-1.5 rounded-xl border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-semibold transition cursor-pointer">
@@ -807,23 +813,38 @@
   <div id="modal-gsheet-guide" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="max-w-2xl w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
       <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-        <h3 class="font-bold text-base">Panduan Hosting GitHub Pages &amp; Google Sheets</h3>
+        <h3 class="font-bold text-base">Integrasi Google Sheets &amp; Kode Apps Script</h3>
         <button type="button" id="btn-close-gsheet-modal" class="text-slate-400 hover:text-white text-2xl leading-none cursor-pointer">&times;</button>
       </div>
       <div class="p-6 space-y-4 text-xs sm:text-sm text-slate-700 max-h-[75vh] overflow-y-auto leading-relaxed">
+        <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-emerald-900 space-y-1">
+          <p class="font-bold text-xs uppercase tracking-wider">URL Web App Google Sheets Terpasang:</p>
+          <p class="font-mono-code text-[11px] break-all bg-white p-2 rounded border border-emerald-200 text-emerald-800">
+            https://script.google.com/macros/s/AKfycbzCP2sPvaz9VPTilA2cr7sKZafufP_YI7XhsoZm5lLAQ3R-j4SjwiLcf6Bf6c3jd4vT/exec
+          </p>
+        </div>
+
         <p>
-          Saat ini aplikasi menyimpan data secara langsung di browser (<code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono-code">localStorage</code>) sehingga Anda bisa langsung menguji simulasi siswa dan dashboard guru di perangkat ini.
+          Pastikan kode di bawah ini sudah terpasang di <strong>Ekstensi &rarr; Apps Script</strong> pada Google Spreadsheet Anda (dan sudah di-<em>Deploy</em> sebagai <strong>Web App &rarr; Anyone</strong>), lalu klik <strong>Tarik dari Sheets</strong> di Dashboard Guru untuk memuat seluruh jawaban siswa dari HP ke tabel ini.
         </p>
-        <p>
-          Jika Anda mengunggah file <code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono-code">index.html</code> ini ke <strong>GitHub Pages</strong> untuk diakses dari HP masing-masing siswa, tambahkan URL Web App dari <strong>Google Apps Script</strong> pada variabel <code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono-code">GOOGLE_SCRIPT_URL</code> di dalam kode JavaScript agar semua jawaban siswa terkumpul otomatis ke satu Google Spreadsheet.
-        </p>
+
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-xs text-slate-800">Kode Google Apps Script (doPost &amp; doGet):</span>
+          <button type="button" id="btn-copy-apps-script" class="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer">
+            Salin Kode Script
+          </button>
+        </div>
+
         <div class="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono-code text-xs overflow-x-auto">
-          <p class="text-slate-400 mb-2">// Contoh Kode Google Apps Script (Otomatis Hapus Pengerjaan Lama jika Siswa Submit 2x):</p>
-<pre>function doPost(e) {
+<pre id="apps-script-code-block">function doPost(e) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
   var data = JSON.parse(e.postData.contents);
   var normName = String(data.name || "").trim().toLowerCase().replace(/\s+/g, " ");
   var normClass = String(data.className || "").trim().toUpperCase().replace(/\s+/g, " ");
+
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(["Waktu", "Nama", "Kelas", "Nilai Otomatis", "Nilai Akhir", "Pelanggaran", "Jawaban 1", "Jawaban 2", "Catatan Otomatis", "Feedback Guru"]);
+  }
 
   // Hapus baris pengerjaan pertama/sebelumnya jika siswa mengerjakan 2x
   var rows = sheet.getDataRange().getValues();
@@ -836,11 +857,48 @@
   }
 
   sheet.appendRow([
-    new Date(), data.name, data.className,
-    data.autoScore, data.finalScore, data.violations,
-    data.answer1, data.answer2
+    data.submittedAt || new Date().toLocaleTimeString("id-ID"),
+    data.name,
+    data.className,
+    Number(data.autoScore || 0),
+    Number(data.finalScore || 0),
+    Number(data.violations || 0),
+    data.answer1 || "",
+    data.answer2 || "",
+    data.autoNotes || "",
+    data.teacherFeedback || ""
   ]);
-  return ContentService.createTextOutput(JSON.stringify({status: "ok"}))
+
+  return ContentService.createTextOutput(JSON.stringify({ status: "ok" }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var lastRow = sheet.getLastRow();
+  if (lastRow &lt;= 1) {
+    return ContentService.createTextOutput(JSON.stringify({ status: "ok", records: [] }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var rows = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+  var records = rows.map(function(r, idx) {
+    return {
+      id: "GS-" + (idx + 2),
+      submittedAt: String(r[0] || "-"),
+      name: String(r[1] || ""),
+      className: String(r[2] || ""),
+      autoScore: Number(r[3] || 0),
+      finalScore: Number(r[4] || 0),
+      violations: Number(r[5] || 0),
+      answer1: String(r[6] || ""),
+      answer2: String(r[7] || ""),
+      autoNotes: String(r[8] || ""),
+      teacherFeedback: String(r[9] || "")
+    };
+  });
+
+  return ContentService.createTextOutput(JSON.stringify({ status: "ok", records: records }))
     .setMimeType(ContentService.MimeType.JSON);
 }</pre>
         </div>
@@ -918,8 +976,8 @@
       const EXAM_DURATION_SECONDS = 30 * 60; // 30 menit
       const MAX_VIOLATIONS = 3;
 
-      // Opsional: Masukkan URL Web App Google Apps Script jika di-host di GitHub Pages
-      const GOOGLE_SCRIPT_URL = "";
+      // URL Web App Google Apps Script Anda (Sudah terpasang aktif)
+      const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzCP2sPvaz9VPTilA2cr7sKZafufP_YI7XhsoZm5lLAQ3R-j4SjwiLcf6Bf6c3jd4vT/exec";
 
       const STORAGE_KEYS = {
         ACTIVE: 'kka_cbt_active_students_v2',
@@ -951,7 +1009,6 @@
       // =====================================================================
       // HELPER UTILITAS & STORAGE
       // =====================================================================
-      // Implementasi SHA-256 murni JS (bekerja konsisten di HTTPS GitHub Pages maupun file:// lokal)
       function sha256Hex(ascii) {
         function rightRotate(value, amount) {
           return (value >>> amount) | (value << (32 - amount));
@@ -1088,6 +1145,86 @@
           toast.style.transform = 'translateY(8px)';
           setTimeout(() => toast.remove(), 300);
         }, 3400);
+      }
+
+      // =====================================================================
+      // SINKRONISASI GOOGLE SHEETS (KIRIM & TARIK DATA)
+      // =====================================================================
+      async function pushRecordToGoogleSheets(record) {
+        if (!GOOGLE_SCRIPT_URL) return;
+        try {
+          await fetch(GOOGLE_SCRIPT_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(record)
+          });
+        } catch (err) {
+          console.warn('Gagal mengirim ke Google Sheets:', err);
+        }
+      }
+
+      async function syncFromGoogleSheets(silent = false) {
+        if (!GOOGLE_SCRIPT_URL) {
+          if (!silent) showToast('URL Google Sheets belum diatur.', 'warning');
+          return;
+        }
+        try {
+          if (!silent) showToast('Menarik data terbaru dari Google Sheets...', 'info');
+          const response = await fetch(GOOGLE_SCRIPT_URL + '?t=' + Date.now());
+          const result = await response.json();
+
+          if (result && result.status === 'ok' && Array.isArray(result.records)) {
+            const localList = getFinishedStudents();
+            const mergedMap = new Map();
+
+            // Masukkan data lokal dulu
+            for (const item of localList) {
+              mergedMap.set(normalizeStudentKey(item.name, item.className), item);
+            }
+
+            // Gabungkan/perbarui dengan data dari Google Sheets
+            for (const remote of result.records) {
+              if (!remote.name) continue;
+              const key = normalizeStudentKey(remote.name, remote.className);
+              const grading = autoGradeSubmission(remote.answer1 || '', remote.answer2 || '');
+              const existing = mergedMap.get(key);
+
+              mergedMap.set(key, {
+                id: existing ? existing.id : (remote.id || 'GS-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+                name: String(remote.name).trim(),
+                className: String(remote.className || '').trim().toUpperCase(),
+                submittedAt: remote.submittedAt || (existing ? existing.submittedAt : '-'),
+                timestamp: existing ? existing.timestamp : Date.now(),
+                answer1: remote.answer1 || '(Tidak diisi)',
+                answer2: remote.answer2 || '(Tidak diisi)',
+                autoScore1: existing ? existing.autoScore1 : grading.score1,
+                autoScore2: existing ? existing.autoScore2 : grading.score2,
+                autoScore: Number(remote.autoScore ?? grading.total),
+                finalScore: Number(remote.finalScore ?? remote.autoScore ?? grading.total),
+                autoNotes: remote.autoNotes || grading.notes,
+                teacherFeedback: remote.teacherFeedback || (existing ? existing.teacherFeedback : ''),
+                violations: Number(remote.violations || 0),
+                violationLogs: existing ? existing.violationLogs : [],
+                disqualified: Number(remote.violations || 0) >= MAX_VIOLATIONS,
+                replacedPrevious: existing ? existing.replacedPrevious : false
+              });
+            }
+
+            const mergedArray = Array.from(mergedMap.values());
+            saveFinishedStudents(mergedArray);
+            renderTeacherDashboard();
+            if (!silent) {
+              showToast(`Sinkronisasi selesai (${result.records.length} baris dari Google Sheets).`, 'success');
+            }
+          } else if (!silent) {
+            showToast('Format respon Google Sheets belum sesuai. Pastikan kode doGet() sudah terpasang.', 'warning');
+          }
+        } catch (err) {
+          if (!silent) {
+            showToast('Gagal membaca Google Sheets. Pastikan Deploy Web App diatur ke "Anyone" dan memakai kode terbaru.', 'danger');
+          }
+        }
       }
 
       // =====================================================================
@@ -1316,8 +1453,6 @@
           if (!currentSession || isSubmitting) return;
           const widthDiff = Math.abs(window.innerWidth - initialViewportWidth);
           const heightRatio = window.innerHeight / initialViewportHeight;
-          // Pada HP portrait, keyboard virtual mengecilkan tinggi sekitar 35-45%, tetapi lebar tetap sama.
-          // Jika lebar berubah drastis atau tinggi menyusut ekstrem (< 42%), indikasi split-screen/floating window.
           if (widthDiff > 90 || heightRatio < 0.42) {
             triggerMobileBlackout('Perubahan ukuran layar / Split-Screen terdeteksi.');
             registerSecurityViolation('Mengubah ukuran layar atau mengaktifkan mode Split-Screen.');
@@ -1397,7 +1532,6 @@
             showToast('Drag & drop teks ke kolom jawaban tidak diizinkan.', 'danger');
           });
 
-          // Blokir clipboard bar pada keyboard virtual HP (Gboard / Samsung Keyboard)
           textarea.addEventListener('beforeinput', (e) => {
             if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') {
               e.preventDefault();
@@ -1405,7 +1539,6 @@
             }
           });
 
-          // Deteksi lonjakan karakter mendadak (antisipasi auto-paste keyboard pihak ketiga)
           textarea.addEventListener('input', () => {
             const currentVal = textarea.value || '';
             const prevLen = lastInputLengths[id] || 0;
@@ -1564,15 +1697,8 @@
         finishedList.unshift(submissionRecord);
         saveFinishedStudents(finishedList);
 
-        // Opsional kirim ke Google Sheets jika URL telah dikonfigurasi
-        if (GOOGLE_SCRIPT_URL) {
-          fetch(GOOGLE_SCRIPT_URL, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(submissionRecord)
-          }).catch(() => {});
-        }
+        // Kirim otomatis ke Google Sheets
+        pushRecordToGoogleSheets(submissionRecord);
 
         // Tampilkan halaman bukti selesai
         const banner = document.getElementById('finished-header-banner');
@@ -1589,7 +1715,7 @@
         } else {
           banner.className = 'bg-emerald-600 px-6 py-8 text-white';
           title.textContent = 'Jawaban Berhasil Dikirim!';
-          subtitle.textContent = 'Data evaluasi Anda telah tersimpan dan diteruskan ke Dashboard Guru.';
+          subtitle.textContent = 'Data evaluasi Anda telah tersimpan dan dikirim ke Google Sheets Guru.';
           secReceipt.className = currentSession.violations > 0 ? 'font-bold text-amber-600' : 'font-bold text-emerald-600';
           secReceipt.textContent = currentSession.violations > 0 ? `${currentSession.violations}x Peringatan Keamanan` : 'Aman (0 Pelanggaran)';
         }
@@ -1660,7 +1786,6 @@
           return st.name.toLowerCase().includes(searchQuery) || st.className.toLowerCase().includes(searchQuery);
         });
 
-        // Sinkronkan checkbox yang masih valid
         const validIds = new Set(filteredFinished.map(s => s.id));
         selectedFinishedIds.forEach(id => {
           if (!validIds.has(id)) selectedFinishedIds.delete(id);
@@ -1673,7 +1798,7 @@
             finishedTbody.innerHTML = `
               <tr>
                 <td colspan="8" class="py-10 text-center text-xs sm:text-sm text-slate-400">
-                  Belum ada data hasil pengerjaan siswa yang tersimpan.
+                  Belum ada data hasil pengerjaan siswa yang tersimpan. Klik "Tarik dari Sheets" untuk memuat jawaban dari HP siswa.
                 </td>
               </tr>`;
           } else {
@@ -1790,7 +1915,6 @@
         const cleaned = [];
         let removedCount = 0;
 
-        // Karena data terbaru selalu ditaruh di urutan teratas (unshift), pertahankan yang paling atas
         for (const item of list) {
           const key = normalizeStudentKey(item.name, item.className);
           if (seen.has(key)) {
@@ -1906,6 +2030,7 @@
         document.getElementById('modal-teacher-login')?.classList.add('hidden');
         switchView('view-teacher-dashboard');
         renderTeacherDashboard();
+        syncFromGoogleSheets(true);
         clearInterval(dashboardRefreshInterval);
         dashboardRefreshInterval = setInterval(renderTeacherDashboard, 3000);
       }
@@ -2036,13 +2161,14 @@
           switchView('view-student-login');
         });
 
+        document.getElementById('btn-sync-gsheet')?.addEventListener('click', () => syncFromGoogleSheets(false));
         document.getElementById('btn-seed-demo')?.addEventListener('click', loadDemoSimulationData);
         document.getElementById('btn-export-csv')?.addEventListener('click', exportResultsToCSV);
         document.getElementById('btn-deduplicate-manual')?.addEventListener('click', deduplicateFinishedRecords);
 
         document.getElementById('filter-student-search')?.addEventListener('input', renderTeacherDashboard);
 
-        // Modal Panduan Google Sheets & Panduan Kunci HP
+        // Modal Panduan Google Sheets & Salin Script
         document.getElementById('btn-gsheet-guide')?.addEventListener('click', () => {
           document.getElementById('modal-gsheet-guide')?.classList.remove('hidden');
         });
@@ -2050,6 +2176,16 @@
           document.getElementById(id)?.addEventListener('click', () => {
             document.getElementById('modal-gsheet-guide')?.classList.add('hidden');
           });
+        });
+
+        document.getElementById('btn-copy-apps-script')?.addEventListener('click', async () => {
+          const codeText = document.getElementById('apps-script-code-block')?.textContent || '';
+          try {
+            await navigator.clipboard.writeText(codeText);
+            showToast('Kode Google Apps Script berhasil disalin!', 'success');
+          } catch (err) {
+            showToast('Gagal menyalin otomatis. Silakan blok & salin manual dari kotak hitam.', 'warning');
+          }
         });
 
         document.getElementById('btn-mobile-lock-guide')?.addEventListener('click', () => {
@@ -2061,7 +2197,7 @@
           });
         });
 
-        // Delegasi Event Tabel Dashboard (Cek Jawaban, Hapus Satuan, Checkbox Massal, Hapus Sesi Aktif)
+        // Delegasi Event Tabel Dashboard
         document.getElementById('table-active-students')?.addEventListener('click', (e) => {
           const btnRemove = e.target.closest('[data-remove-active]');
           if (!btnRemove) return;
@@ -2191,8 +2327,9 @@
             list[idx].finalScore = Math.round(rawScore);
             list[idx].teacherFeedback = feedback;
             saveFinishedStudents(list);
+            pushRecordToGoogleSheets(list[idx]);
             renderTeacherDashboard();
-            showToast('Perubahan nilai manual berhasil disimpan.', 'success');
+            showToast('Perubahan nilai manual berhasil disimpan & disinkronkan ke Sheets.', 'success');
           }
           document.getElementById('modal-manual-grading')?.classList.add('hidden');
           currentGradingStudentId = null;
