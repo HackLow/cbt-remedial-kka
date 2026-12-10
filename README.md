@@ -1,36 +1,55 @@
-# Sistem CBT Evaluasi Remedial — Koding dan Kecerdasan Artifisial (KKA) Kelas X
+# Remedial CBT System — Grade 10 Coding and Artificial Intelligence (KKA)
 
-Aplikasi web *Computer-Based Test* (CBT) mandiri satu file (`index.html`) untuk pelaksanaan evaluasi remedial mata pelajaran **Koding dan Kecerdasan Artifisial (KKA) Kelas X**. Dirancang ringan untuk di-*hosting* secara gratis melalui **GitHub Pages** serta dilengkapi sistem keamanan berlapis untuk perangkat seluler (Android/iOS) maupun komputer/laptop.
+A single-file (`index.html`), standalone web-based **Computer-Based Test (CBT)** application built for conducting remedial evaluations in **Coding and Artificial Intelligence (KKA) — Grade 10**. Designed to be lightweight for free hosting on **GitHub Pages**, it features multi-layered anti-cheat security for both mobile devices (Android/iOS) and desktop computers.
 
-🌐 **Tautan Ujian:** [https://hacklow.github.io/cbt-remedial-kka/](https://hacklow.github.io/cbt-remedial-kka/)
-
----
-
-## Fitur Utama
-
-### 1. Proteksi Keamanan Ujian (*Anti-Cheat*)
-* **Fullscreen Lock & Deteksi Minimize:** Memaksa mode layar penuh saat ujian dimulai dan mendeteksi upaya keluar layar penuh, berpindah tab, atau *minimize* aplikasi (maksimal 3 kali pelanggaran sebelum ujian otomatis dikunci dan dikirim).
-* **Mobile Blackout Privacy Shield:** Layar otomatis tertutup hitam pekat ketika terdeteksi sentuhan 3 jari atau lebih (gestur *screenshot* HP), usapan tepi layar (*notification/control center*), penekanan tombol *hardware* (`Volume`/`Power`), atau mode *split-screen*/*floating window*.
-* **Anti-Copy & Anti-Paste:** Teks soal tidak dapat diseleksi/disalin, dan kolom jawaban memblokir perintah *paste* dari *clipboard* maupun *clipboard bar* pada *keyboard* virtual HP.
-* **Forensic Watermark Dinamis:** Menampilkan *watermark* identitas siswa (Nama, Kelas, dan Waktu) yang bergerak di seluruh layar sebagai penanda visual apabila layar difoto menggunakan perangkat lain.
-
-### 2. Alur Pengerjaan Siswa
-* Validasi identitas siswa dengan format kelas standar (`X-TJKT ...`).
-* Penghitung waktu mundur (*timer*) pengerjaan otomatis (30 menit).
-* Soal uraian studi kasus penerapan berpikir komputasional pada dasar HTML, CSS, dan JavaScript yang dijawab dalam bentuk **Pseudocode**.
-
-### 3. Dashboard Guru & Pengawasan
-* **Autentikasi Terproteksi:** Dilengkapi verifikasi *hash* SHA-256 dan penguncian otomatis sementara (*anti-brute force*) setelah 3 kali kesalahan input PIN.
-* **Pemantauan Langsung (*Live Monitoring*):** Menampilkan daftar siswa yang sedang mengerjakan beserta status pelanggaran, dan daftar siswa yang telah menyelesaikan ujian.
-* **Penilaian Otomatis & Koreksi Manual:** Skor awal dihitung otomatis berdasarkan struktur logika *pseudocode*, dilengkapi fitur **Cek Jawaban** untuk meninjau teks asli siswa dan menyesuaikan nilai secara manual.
-* **Deduplikasi Otomatis & Hapus Data:** Otomatis menghapus hasil pengerjaan pertama apabila siswa yang sama mengirimkan jawaban lebih dari satu kali, serta menyediakan fitur hapus satuan maupun massal untuk keperluan uji coba (*testing*).
-* **Ekspor & Integrasi Spreadsheet:** Mendukung unduh rekap nilai ke format `.csv` (Excel) dan integrasi langsung ke **Google Sheets** melalui Google Apps Script.
+🌐 **Live Exam Link:** [https://hacklow.github.io/cbt-remedial-kka/](https://hacklow.github.io/cbt-remedial-kka/)
 
 ---
 
-## Struktur Repositori
+## Key Features
+
+### 1. Exam Security & Anti-Cheat Protection
+* **Fullscreen Lock & Minimize Detection:** Enforces fullscreen mode upon starting the exam and detects attempts to exit fullscreen, switch tabs, or minimize the browser (automatically locks and submits the exam after 3 violations).
+* **Mobile Blackout Privacy Shield:** Immediately blacks out the screen when detecting 3-finger or multi-touch gestures (Android screenshot gestures), edge swipes (notification/control center), hardware button presses (`Volume`/`Power`), or split-screen/floating window modes.
+* **Anti-Copy & Anti-Paste:** Disables text selection/copying on exam questions and blocks paste actions from both system clipboards and mobile virtual keyboard clipboard bars.
+* **Dynamic Forensic Watermark:** Displays a moving student identity watermark (Full Name, Class, and Timestamp) across the entire screen as a visual deterrent against external camera photography.
+
+### 2. Student Exam Workflow
+* Student identity validation enforcing standardized class formatting (`X-TJKT ...`).
+* Built-in 30-minute countdown timer with automatic submission upon expiration.
+* Case-study essay questions applying computational thinking to HTML, CSS, and JavaScript fundamentals, answered using structured **Pseudocode**.
+
+### 3. Teacher Dashboard & Proctoring
+* **Protected Authentication:** Secured with SHA-256 hash verification and temporary anti-brute-force lockout after 3 failed PIN attempts.
+* **Live Monitoring:** Tracks students currently taking the exam along with violation counts, as well as a real-time list of completed submissions.
+* **Automated Scoring & Manual Review:** Computes initial scores automatically based on pseudocode logic keywords, paired with a **Check Answer** modal to inspect raw student responses and adjust grades manually.
+* **Auto-Deduplication & Data Management:** Automatically removes the first attempt if a student accidentally submits twice, plus single and bulk deletion tools for testing cleanup.
+* **CSV Export & Spreadsheet Integration:** Supports exporting grade reports to `.csv` (Excel) and direct cloud syncing with **Google Sheets** via Google Apps Script.
+
+---
+
+## Repository Structure
 
 ```text
 cbt-remedial-kka/
-├── index.html          # Aplikasi utama CBT (Frontend + Security Engine + Dashboard Guru)
-└── README.md           # Dokumentasi proyek
+├── index.html          # Main CBT application (Frontend + Security Engine + Teacher Dashboard)
+└── README.md           # Project documentation
+Setup & Configuration
+A. Enabling Google Sheets Sync (Optional)
+To automatically collect student submissions from mobile devices onto the proctor's computer:
+
+Open the CBT application and log in to the Teacher Dashboard.
+
+Click the Google Sheets Guide (GitHub Pages) button in the dashboard header.
+
+Copy the provided Google Apps Script code into Extensions > Apps Script in your Google Sheet, then deploy it as a Web App (Who has access: Anyone).
+
+Paste the resulting Web App URL into the GOOGLE_SCRIPT_URL constant inside index.html.
+
+B. Changing the Teacher Dashboard PIN
+Open index.html and locate the TEACHER_PIN_SHA256 configuration section.
+
+Update the PIN character sequence as needed, then commit your changes to the main branch.
+
+License
+Developed for school learning evaluations and remedial assessments.
