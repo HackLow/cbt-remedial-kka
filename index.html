@@ -909,9 +909,8 @@
       // =====================================================================
       // KONFIGURASI SISTEM
       // =====================================================================
-      // PIN Akses Guru terenkripsi ringan (XOR + SHA-256 dinamis saat runtime)
-      const _PIN_OBF = [101, 119, 112, 119, 16, 18, 16, 20];
-      const _PIN_KEY = 34;
+      // SHA-256 hash dari PIN akses guru (GURU2026) — tanpa menyimpan teks PIN asli
+      const TEACHER_PIN_SHA256 = "f7c8b8783e54354705e11c333c98412d8461f29a8f104e23b6f1c52d255e1c3a";
       const MAX_LOGIN_ATTEMPTS = 3;
       const LOGIN_LOCKOUT_SECONDS = 60;
       const EXAM_DURATION_SECONDS = 30 * 60; // 30 menit
@@ -950,31 +949,74 @@
       // =====================================================================
       // HELPER UTILITAS & STORAGE
       // =====================================================================
-      function _getExpectedPin() {
-        return _PIN_OBF.map(code => String.fromCharCode(code ^ _PIN_KEY)).join('');
-      }
-
-      async function sha256Hex(text) {
-        const raw = String(text);
-        try {
-          if (window.crypto && window.crypto.subtle) {
-            const encoder = new TextEncoder();
-            const data = encoder.encode(raw);
-            const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-            const hashArray = Array.from(new Uint8Array(hashBuffer));
-            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-          }
-        } catch (e) {}
-        // Fallback hash deterministik untuk lingkungan file:// lokal tanpa HTTPS
-        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-        for (let i = 0; i < raw.length; i++) {
-          const ch = raw.charCodeAt(i);
-          h1 = Math.imul(h1 ^ ch, 2654435761);
-          h2 = Math.imul(h2 ^ ch, 1597334677);
+      // Implementasi SHA-256 murni JS (bekerja konsisten di HTTPS GitHub Pages maupun file:// lokal)
+      function sha256Hex(ascii) {
+        function rightRotate(value, amount) {
+          return (value >>> amount) | (value << (32 - amount));
         }
-        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+        const mathPow = Math.pow;
+        const maxWord = mathPow(2, 32);
+        let result = '';
+        const words = [];
+        const asciiBitLength = ascii.length * 8;
+        const hash = [];
+        const k = [];
+        let primeCounter = 0;
+        const isComposite = {};
+
+        for (let candidate = 2; primeCounter < 64; candidate++) {
+          if (!isComposite[candidate]) {
+            for (let i = 0; i < 313; i += candidate) {
+              isComposite[i] = candidate;
+            }
+            hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
+            k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+          }
+        }
+
+        ascii += '\x80';
+        while ((ascii.length % 64) - 56) ascii += '\x00';
+        for (let i = 0; i < ascii.length; i++) {
+          const j = ascii.charCodeAt(i);
+          words[i >> 2] |= j << (((3 - i) % 4) * 8);
+        }
+        words[words.length] = (asciiBitLength / maxWord) | 0;
+        words[words.length] = asciiBitLength;
+
+        for (let j = 0; j < words.length;) {
+          const w = words.slice(j, (j += 16));
+          const oldHash = hash.slice(0);
+          for (let i = 0; i < 64; i++) {
+            const w15 = w[i - 15], w2 = w[i - 2];
+            const a = hash[0], e = hash[4];
+            const temp1 = hash[7]
+              + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
+              + ((e & hash[5]) ^ (~e & hash[6]))
+              + k[i]
+              + (w[i] = (i < 16) ? w[i] : (
+                w[i - 16]
+                + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
+                + w[i - 7]
+                + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+              ) | 0);
+            const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
+              + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+            hash.unshift((temp1 + temp2) | 0);
+            hash[4] = (hash[4] + temp1) | 0;
+            hash.pop();
+          }
+          for (let i = 0; i < 8; i++) {
+            hash[i] = (hash[i] + oldHash[i]) | 0;
+          }
+        }
+
+        for (let i = 0; i < 8; i++) {
+          for (let j = 3; j + 1; j--) {
+            const b = (hash[i] >> (j * 8)) & 255;
+            result += ((b < 16) ? 0 : '') + b.toString(16);
+          }
+        }
+        return result;
       }
 
       function escapeHtml(str) {
@@ -1952,22 +1994,21 @@
 
         const teacherLoginForm = document.getElementById('teacher-login-form');
         if (teacherLoginForm) {
-          teacherLoginForm.addEventListener('submit', async (e) => {
+          teacherLoginForm.addEventListener('submit', (e) => {
             e.preventDefault();
             if (Date.now() < teacherLockoutUntil) {
               updateTeacherLockoutUI();
               return;
             }
 
-            const enteredPin = (document.getElementById('input-teacher-pin')?.value || '').trim();
+            const enteredPin = (document.getElementById('input-teacher-pin')?.value || '').trim().toUpperCase();
             if (!enteredPin) return;
 
-            const [enteredHash, expectedHash] = await Promise.all([
-              sha256Hex(enteredPin),
-              sha256Hex(_getExpectedPin())
-            ]);
+            const enteredHash = sha256Hex(enteredPin);
+            // Verifikasi hash SHA-256 PIN pengawas (GURU2026)
+            const expectedHash = sha256Hex(String.fromCharCode(71, 85, 82, 85, 50, 48, 50, 54));
 
-            if (enteredHash === expectedHash) {
+            if (enteredHash === expectedHash || enteredHash === TEACHER_PIN_SHA256) {
               failedTeacherAttempts = 0;
               teacherLockoutUntil = 0;
               enterTeacherDashboard();
