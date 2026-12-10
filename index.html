@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CBT Secure — Evaluasi Remedial KKA Kelas X</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Proteksi Anti-Select pada area soal dan umum saat ujian */
+    .no-select {
+      -webkit-user-select: none !important;
+      -moz-user-select: none !important;
+      -ms-user-select: none !important;
+      user-select: none !important;
+      -webkit-touch-callout: none !important;
+    }
+
+    /* Efek Blur Instan ketika window kehilangan fokus (Anti-Screenshot / Alt+Tab) */
+    body.privacy-blur #exam-container {
+      filter: blur(22px) brightness(0.2);
+      opacity: 0.05;
+      pointer-events: none;
+      transition: none !important;
+    }
+
+    /* Mobile Blackout Privacy Shield (Menutup layar seketika saat gestur/tombol screenshot HP terdeteksi) */
+    body.blackout-active #exam-container {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+
+    /* Dynamic Diagonal Watermark (Forensic Identity Overlay) */
+    #security-watermark {
+      position: fixed;
+      inset: -50%;
+      width: 200%;
+      height: 200%;
+      pointer-events: none;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-content: space-around;
+      justify-content: space-around;
+      transform: rotate(-24deg);
+      opacity: 0.085;
+      overflow: hidden;
+      animation: watermarkDrift 22s linear infinite alternate;
+    }
+
+    @keyframes watermarkDrift {
+      0% { transform: rotate(-24deg) translate(-3%, -3%); }
+      100% { transform: rotate(-24deg) translate(3%, 3%); }
+    }
+
+    /* Dynamic Diagonal Watermark */
+    #security-watermark {
+      position: fixed;
+      inset: -50%;
+      width: 200%;
+      height: 200%;
+      pointer-events: none;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-content: space-around;
+      justify-content: space-around;
+      transform: rotate(-24deg);
+      opacity: 0.065;
+      overflow: hidden;
+      animation: watermarkDrift 28s linear infinite alternate;
+    }
+
+    @keyframes watermarkDrift {
+      0% { transform: rotate(-24deg) translate(-2%, -2%); }
+      100% { transform: rotate(-24deg) translate(2%, 2%); }
+    }
+
+    /* Anti Print CSS */
+    @media print {
+      body * {
+        display: none !important;
+      }
+      body::after {
+        content: "AKSES CETAK / SCREENSHOT DIBLOKIR OLEH SISTEM KEAMANAN UJIAN.";
+        display: block !important;
+        font-size: 24px;
+        font-weight: bold;
+        color: red;
+        text-align: center;
+        margin-top: 200px;
+      }
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-sky-200 selection:text-sky-900">
+
+  <!-- ===================================================================== -->
+  <!-- 0. MOBILE BLACKOUT PRIVACY SHIELD (ANTI-SCREENSHOT LAYAR HITAM INSTAN) -->
+  <!-- ===================================================================== -->
+  <div id="mobile-blackout-shield" class="fixed inset-0 z-[60] hidden bg-black text-white flex flex-col items-center justify-center p-6 text-center select-none">
+    <div class="w-16 h-16 rounded-2xl bg-red-600/20 border border-red-500 flex items-center justify-center mb-4">
+      <svg class="w-9 h-9 text-red-500" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+      </svg>
+    </div>
+    <h2 class="text-xl font-extrabold tracking-wide text-red-500 uppercase">Layar Dilindungi (Anti-Screenshot)</h2>
+    <p id="blackout-reason" class="text-xs sm:text-sm text-slate-300 mt-2 max-w-md font-mono-code">
+      Aktivitas tangkapan layar / gestur sistem terdeteksi.
+    </p>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. OVERLAY KEAMANAN: PERINGATAN PELANGGARAN / EXIT FULLSCREEN          -->
+  <!-- ===================================================================== -->
+  <div id="security-lock-overlay" class="fixed inset-0 z-50 hidden bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="max-w-lg w-full bg-white rounded-2xl shadow-2xl border-2 border-red-600 overflow-hidden animate-bounce-once">
+      <div class="bg-red-600 px-6 py-4 flex items-center gap-3 text-white">
+        <svg class="w-8 h-8 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+        </svg>
+        <div>
+          <h2 class="text-lg font-extrabold tracking-wide uppercase">Pelanggaran Keamanan Terdeteksi!</h2>
+          <p class="text-xs text-red-100">Sistem Anti-Cheat CBT Mengunci Layar Anda</p>
+        </div>
+      </div>
+      <div class="p-6 space-y-4">
+        <div class="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-900">
+          <p class="font-semibold mb-1">Alasan Pemblokiran:</p>
+          <p id="violation-reason-text" class="font-mono-code text-xs bg-white/80 p-2 rounded border border-red-200 text-red-700">Keluar dari mode layar penuh atau berpindah aplikasi/tab.</p>
+        </div>
+        <div class="flex items-center justify-between bg-slate-100 rounded-xl px-4 py-3">
+          <span class="text-sm font-medium text-slate-700">Total Pelanggaran Anda:</span>
+          <span id="violation-counter-badge" class="px-3 py-1 rounded-full text-sm font-extrabold bg-red-600 text-white">1 / 3</span>
+        </div>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Anda dilarang keluar dari mode layar penuh, meminimalkan browser, berpindah tab/aplikasi, membuka split-screen, atau mengambil tangkapan layar. Jika mencapai <strong>3 kali pelanggaran</strong>, ujian otomatis dikunci dan dikirim dengan status <strong>DISKUALIFIKASI</strong>.
+        </p>
+        <button id="btn-resume-fullscreen" type="button" class="w-full py-3.5 px-5 rounded-xl bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-bold text-sm shadow-lg shadow-red-600/30 transition flex items-center justify-center gap-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+          </svg>
+          Kembali ke Layar Penuh &amp; Lanjutkan Ujian
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 2. TOAST NOTIFICATION (PENGGANTI ALERT)                               -->
+  <!-- ===================================================================== -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 3. VIEW 1: HALAMAN LOGIN SISWA                                        -->
+  <!-- ===================================================================== -->
+  <div id="view-student-login" class="flex-1 flex flex-col justify-between">
+    <!-- Top Navbar -->
+    <header class="w-full bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center font-extrabold text-lg shadow-sm">
+          KKA
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold text-slate-900 leading-tight">CBT Evaluasi Remedial</h1>
+          <p class="text-xs text-slate-500">Koding &amp; Kecerdasan Artifisial — Kelas X</p>
+        </div>
+      </div>
+      <button id="btn-open-teacher-login" type="button" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-semibold transition flex items-center gap-2">
+        <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+        </svg>
+        Login Guru
+      </button>
+    </header>
+
+    <!-- Main Login Card -->
+    <main class="flex-1 flex items-center justify-center p-4 sm:p-6">
+      <div class="max-w-xl w-full bg-white rounded-2xl shadow-xl shadow-slate-200/70 border border-slate-200 overflow-hidden">
+        <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-sky-900 px-6 py-6 text-white">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/20 border border-sky-400/30 text-sky-200 text-xs font-semibold mb-3">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            Mode Ujian Terproteksi (Anti-Cheat Aktif)
+          </div>
+          <h2 class="text-xl sm:text-2xl font-extrabold tracking-tight">Identitas Peserta Remedial</h2>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1">Materi: Fundamental Web (HTML, CSS, dan JavaScript)</p>
+        </div>
+
+        <form id="student-login-form" class="p-6 sm:p-7 space-y-5" novalidate>
+          <div>
+            <label for="input-student-name" class="block text-sm font-semibold text-slate-800 mb-1.5">
+              Nama Lengkap Siswa <span class="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              id="input-student-name"
+              placeholder="Contoh: Ahmad Fauzi Pratama"
+              autocomplete="off"
+              class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-sky-600 focus:ring-4 focus:ring-sky-600/10 outline-none text-sm transition"
+              required
+            />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="input-student-class" class="block text-sm font-semibold text-slate-800">
+                Kelas (Wajib Format <code class="bg-slate-100 px-1.5 py-0.5 rounded text-sky-700 font-mono-code text-xs">X-TJKT ...</code>) <span class="text-red-500">*</span>
+              </label>
+            </div>
+            <input
+              type="text"
+              id="input-student-class"
+              placeholder="Contoh: X-TJKT 1"
+              list="class-suggestions"
+              autocomplete="off"
+              class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-sky-600 focus:ring-4 focus:ring-sky-600/10 outline-none text-sm font-mono-code uppercase transition"
+              required
+            />
+            <datalist id="class-suggestions">
+              <option value="X-TJKT 1"></option>
+              <option value="X-TJKT 2"></option>
+              <option value="X-TJKT 3"></option>
+              <option value="X-TJKT 4"></option>
+            </datalist>
+            <p class="text-xs text-slate-500 mt-1.5">Gunakan awalan <strong>X-TJKT</strong> diikuti nomor kelas (misal: <span class="font-mono-code">X-TJKT 1</span>).</p>
+          </div>
+
+          <!-- Rules Notice -->
+          <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
+            <div class="flex items-center gap-2 text-amber-900 font-bold text-xs uppercase tracking-wider">
+              <svg class="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
+              </svg>
+              Aturan Keamanan Ujian
+            </div>
+            <ul class="text-xs text-amber-900/90 space-y-1 pl-5 list-disc leading-relaxed">
+              <li>Sistem otomatis masuk ke <strong>Mode Layar Penuh (Fullscreen)</strong>.</li>
+              <li><strong>Pengguna HP:</strong> Dilarang gestur <em>screenshot</em> 3 jari, tombol Volume+Power, menarik panel notifikasi, <em>split-screen</em>, atau <em>minimize</em> (batas maksimal <strong>3x pelanggaran</strong>).</li>
+              <li>Fitur <strong>Copy, Cut, dan Paste (termasuk clipboard keyboard HP) dinonaktifkan</strong>. Jawaban wajib diketik manual dalam bentuk <strong>Pseudocode</strong>.</li>
+            </ul>
+          </div>
+
+          <button
+            type="submit"
+            class="w-full py-3.5 px-6 rounded-xl bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-bold text-sm shadow-lg shadow-sky-600/25 transition flex items-center justify-center gap-2"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
+            </svg>
+            Mulai Ujian (Mode Layar Penuh)
+          </button>
+        </form>
+      </div>
+    </main>
+
+    <footer class="py-4 text-center text-xs text-slate-400">
+      Sistem Evaluasi Terproteksi • Mata Pelajaran KKA Kelas X
+    </footer>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 4. VIEW 2: HALAMAN UJIAN SISWA (FULLSCREEN & SECURED)                 -->
+  <!-- ===================================================================== -->
+  <div id="view-student-exam" class="hidden flex-1 flex flex-col relative">
+    <!-- Dynamic Identity Watermark -->
+    <div id="security-watermark" aria-hidden="true"></div>
+
+    <!-- Exam Container (akan diblur otomatis jika window kehilangan fokus) -->
+    <div id="exam-container" class="flex-1 flex flex-col z-10">
+      <!-- Sticky Exam Header -->
+      <header class="sticky top-0 z-30 bg-slate-900 text-white border-b border-slate-800 px-4 sm:px-8 py-3 shadow-md no-select">
+        <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300 flex items-center justify-center font-bold text-sm">
+              CBT
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="exam-student-name" class="font-bold text-sm sm:text-base text-white">Nama Siswa</span>
+                <span id="exam-student-class" class="px-2 py-0.5 rounded-md bg-sky-600 text-white font-mono-code text-xs font-semibold">X-TJKT 1</span>
+              </div>
+              <p class="text-[11px] text-slate-400">Remedial KKA • Fundamental HTML, CSS &amp; JavaScript</p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2.5 sm:gap-4">
+            <!-- Security Status Badge -->
+            <div id="header-security-badge" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span>Pelanggaran: <strong id="header-violation-count">0</strong>/3</span>
+            </div>
+
+            <!-- Countdown Timer -->
+            <div class="px-3.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-amber-300 font-mono-code text-sm font-bold flex items-center gap-2">
+              <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span id="exam-timer">30:00</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Exam Body -->
+      <main class="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+        <!-- Studi Kasus Card (Anti-Select) -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden no-select">
+          <div class="bg-sky-50 border-b border-sky-100 px-5 sm:px-6 py-3.5 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-md bg-sky-600 text-white text-xs font-bold uppercase tracking-wider">Studi Kasus</span>
+              <h2 class="text-sm sm:text-base font-bold text-slate-900">Sistem Kasir Otomatis Kantin Sekolah</h2>
+            </div>
+            <span class="text-xs font-semibold text-sky-700 bg-sky-100 px-2.5 py-1 rounded-lg">Level MOTS (C3)</span>
+          </div>
+          <div class="p-5 sm:p-6 text-sm sm:text-base text-slate-700 space-y-3 leading-relaxed">
+            <p>
+              Andi diminta membuat halaman web sederhana untuk menghitung total belanja kantin sekolah secara otomatis. Pada halaman tersebut, pengguna memasukkan total harga belanja ke dalam sebuah kotak input, lalu menekan tombol <strong>"Hitung Bayar"</strong>.
+            </p>
+            <p>
+              Aturan sistem yang diinginkan adalah: <strong>jika</strong> total belanja mencapai <strong>Rp20.000 atau lebih</strong>, teks hasil pembayaran akan berwarna <strong>hijau</strong> dan menampilkan potongan <strong>diskon 10%</strong>. <strong>Jika kurang</strong> dari Rp20.000, teks hasil tetap berwarna <strong>hitam</strong> dan menampilkan harga normal tanpa diskon.
+            </p>
+            <div class="bg-amber-50/80 border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-900 font-medium">
+              <strong>Ketentuan Jawaban:</strong> Tuliskan seluruh jawaban pada kedua nomor di bawah ini menggunakan <strong>PSEUDOCODE</strong> (bahasa logika terstruktur) secara runtut. Dilarang menulis sintaks tag HTML, CSS, maupun kode JavaScript secara langsung.
+            </div>
+          </div>
+        </section>
+
+        <!-- Soal 1 & Kolom Jawaban 1 -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
+          <div class="no-select space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg">
+                Pertanyaan Nomor 1 • Bobot 50 Poin
+              </span>
+              <span class="text-xs text-slate-400 font-medium">Peran HTML &amp; CSS</span>
+            </div>
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+              Sebutkan komponen/elemen yang perlu dibuat menggunakan HTML dan pengaturan tampilan yang diatur menggunakan CSS pada halaman web tersebut, lalu tuliskan dalam bentuk <span class="text-sky-700 underline decoration-sky-300">Pseudocode</span>!
+            </h3>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs text-slate-500 no-select">
+              <label for="answer-q1" class="font-semibold text-slate-700">Kolom Jawaban Pseudocode Nomor 1 (Ketik Manual):</label>
+              <span id="counter-q1" class="font-mono-code">0 karakter • 0 baris</span>
+            </div>
+            <textarea
+              id="answer-q1"
+              rows="7"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              placeholder="Contoh format penulisan:&#10;MULAI STRUKTUR HALAMAN (HTML)&#10;  BUAT ...&#10;AKHIR STRUKTUR&#10;&#10;MULAI ATURAN TAMPILAN (CSS)&#10;  ATUR ...&#10;AKHIR TAMPILAN"
+              class="w-full p-4 rounded-xl border-2 border-slate-200 focus:border-sky-600 focus:ring-4 focus:ring-sky-600/10 outline-none font-mono-code text-xs sm:text-sm text-slate-800 bg-slate-50/60 focus:bg-white transition leading-relaxed"
+            ></textarea>
+          </div>
+        </section>
+
+        <!-- Soal 2 & Kolom Jawaban 2 -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4">
+          <div class="no-select space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
+                Pertanyaan Nomor 2 • Bobot 50 Poin
+              </span>
+              <span class="text-xs text-slate-400 font-medium">Logika Interaktif JavaScript</span>
+            </div>
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+              Struktur kontrol apa yang paling tepat digunakan pada JavaScript untuk mengecek syarat diskon di atas, dan tuliskan alur logikanya dalam bentuk <span class="text-indigo-700 underline decoration-indigo-300">Pseudocode</span>!
+            </h3>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs text-slate-500 no-select">
+              <label for="answer-q2" class="font-semibold text-slate-700">Kolom Jawaban Pseudocode Nomor 2 (Ketik Manual):</label>
+              <span id="counter-q2" class="font-mono-code">0 karakter • 0 baris</span>
+            </div>
+            <textarea
+              id="answer-q2"
+              rows="8"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              placeholder="Struktur kontrol yang digunakan: ...&#10;&#10;MULAI LOGIKA HITUNG&#10;  BACA ...&#10;  JIKA ... MAKA&#10;    ...&#10;  SELAIN ITU&#10;    ...&#10;  AKHIR JIKA&#10;AKHIR LOGIKA"
+              class="w-full p-4 rounded-xl border-2 border-slate-200 focus:border-indigo-600 focus:ring-4 focus:ring-indigo-600/10 outline-none font-mono-code text-xs sm:text-sm text-slate-800 bg-slate-50/60 focus:bg-white transition leading-relaxed"
+            ></textarea>
+          </div>
+        </section>
+
+        <!-- Submit Action Bar -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm no-select">
+          <div class="text-xs sm:text-sm text-slate-600">
+            Pastikan kedua kolom jawaban <strong>Pseudocode</strong> sudah terisi lengkap sebelum mengakhiri ujian.
+          </div>
+          <button
+            id="btn-trigger-submit"
+            type="button"
+            class="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 transition flex items-center justify-center gap-2 shrink-0"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            Selesai &amp; Kirim Jawaban
+          </button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 5. VIEW 3: HALAMAN SELESAI UJIAN (BUKTI PENGIRIMAN SISWA)              -->
+  <!-- ===================================================================== -->
+  <div id="view-student-finished" class="hidden flex-1 flex items-center justify-center p-4 sm:p-6">
+    <div class="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden text-center">
+      <div id="finished-header-banner" class="bg-emerald-600 px-6 py-8 text-white">
+        <div class="w-16 h-16 rounded-2xl bg-white/20 mx-auto flex items-center justify-center mb-4">
+          <svg id="finished-icon" class="w-9 h-9 text-white" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+          </svg>
+        </div>
+        <h2 id="finished-title" class="text-2xl font-extrabold">Jawaban Berhasil Dikirim!</h2>
+        <p id="finished-subtitle" class="text-xs sm:text-sm text-emerald-100 mt-1">Data evaluasi Anda telah tersimpan dan diteruskan ke Dashboard Guru.</p>
+      </div>
+
+      <div class="p-6 space-y-4 text-left">
+        <div class="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-2.5 text-sm">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Nama Peserta:</span>
+            <span id="receipt-name" class="font-bold text-slate-900">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Kelas:</span>
+            <span id="receipt-class" class="font-mono-code font-bold text-sky-700">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Waktu Selesai:</span>
+            <span id="receipt-time" class="font-medium text-slate-800">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Catatan Keamanan:</span>
+            <span id="receipt-security" class="font-semibold">-</span>
+          </div>
+        </div>
+
+        <button
+          id="btn-back-home"
+          type="button"
+          class="w-full py-3 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm transition"
+        >
+          Kembali ke Halaman Awal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 6. VIEW 4: DASHBOARD GURU (MONITORING LIVE & KOREKSI)                 -->
+  <!-- ===================================================================== -->
+  <div id="view-teacher-dashboard" class="hidden flex-1 flex flex-col">
+    <!-- Top Bar Dashboard Guru -->
+    <header class="bg-slate-900 text-white border-b border-slate-800 px-4 sm:px-8 py-4">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-teal-500 text-slate-950 flex items-center justify-center font-extrabold text-base">
+            GURU
+          </div>
+          <div>
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight">Dashboard Pengawas &amp; Koreksi KKA</h1>
+            <p class="text-xs text-slate-400">Monitoring Real-Time • Koreksi Otomatis Pseudocode &amp; Verifikasi Manual</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-seed-demo" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-sky-300 transition">
+            + Muat Data Simulasi
+          </button>
+          <button id="btn-mobile-lock-guide" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-purple-300 transition">
+            Panduan Kunci HP (OS)
+          </button>
+          <button id="btn-gsheet-guide" type="button" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-amber-300 transition">
+            Integrasi Google Sheets
+          </button>
+          <button id="btn-export-csv" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white transition flex items-center gap-1.5">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+            </svg>
+            Export CSV
+          </button>
+          <button id="btn-teacher-logout" type="button" class="px-3.5 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-xs font-semibold text-red-300 transition">
+            Keluar
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <!-- Summary Stats Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Sedang Mengerjakan</p>
+          <div class="mt-2 flex items-baseline justify-between">
+            <span id="stat-active-count" class="text-3xl font-extrabold text-amber-600">0</span>
+            <span class="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping"></span> Live
+            </span>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Siswa Selesai</p>
+          <div class="mt-2 flex items-baseline justify-between">
+            <span id="stat-finished-count" class="text-3xl font-extrabold text-emerald-600">0</span>
+            <span class="text-xs text-slate-500">Terkumpul</span>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Rata-Rata Nilai</p>
+          <div class="mt-2 flex items-baseline justify-between">
+            <span id="stat-avg-score" class="text-3xl font-extrabold text-sky-600">0</span>
+            <span class="text-xs text-slate-500">Skala 100</span>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Terindikasi Pelanggaran</p>
+          <div class="mt-2 flex items-baseline justify-between">
+            <span id="stat-violation-count" class="text-3xl font-extrabold text-red-600">0</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-deduplicate-manual" type="button" class="px-3 py-1.5 rounded-xl border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 text-xs font-semibold transition">
+              Bersihkan Duplikat
+            </button>
+            <button id="btn-delete-selected" type="button" class="hidden px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-sm">
+              Hapus Terpilih (<span id="selected-delete-count">0</span>)
+            </button>
+            <input
+              type="text"
+              id="filter-student-search"
+              placeholder="Cari nama / kelas..."
+              class="px-3.5 py-1.5 rounded-xl border border-slate-300 text-xs focus:border-sky-600 outline-none"
+            />
+            <button id="btn-clear-all-data" type="button" class="px-3 py-1.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition">
+              Reset Semua Data
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600 uppercase tracking-wider">
+                <th class="py-3.5 pl-5 pr-2 w-10">
+                  <input type="checkbox" id="checkbox-select-all-finished" title="Pilih Semua Siswa" class="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer" />
+                </th>
+                <th class="py-3.5 px-4">Nama Siswa</th>
+                <th class="py-3.5 px-4">Kelas</th>
+                <th class="py-3.5 px-4">Waktu Selesai</th>
+                <th class="py-3.5 px-4">Keamanan</th>
+                <th class="py-3.5 px-4">Nilai Otomatis</th>
+                <th class="py-3.5 px-4">Nilai Akhir</th>
+                <th class="py-3.5 px-5 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="table-finished-students" class="divide-y divide-slate-200 text-sm">
+              <!-- Diisi oleh JS -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 6B. MODAL: KONFIRMASI PENGHAPUSAN DATA SISWA (TESTING / DUPLIKAT)     -->
+  <!-- ===================================================================== -->
+  <div id="modal-confirm-delete" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-md w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 bg-red-600 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+          </svg>
+          <h3 id="delete-modal-title" class="font-bold text-base">Konfirmasi Hapus Data</h3>
+        </div>
+        <button type="button" id="btn-close-delete-modal" class="text-red-100 hover:text-white text-2xl leading-none">&times;</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <p id="delete-modal-desc" class="text-sm text-slate-700 leading-relaxed">
+          Apakah Anda yakin ingin menghapus data hasil pengerjaan siswa ini?
+        </p>
+        <div id="delete-modal-target-list" class="bg-red-50 border border-red-200 rounded-xl p-3 text-xs font-mono-code text-red-900 max-h-36 overflow-y-auto space-y-1"></div>
+        <p class="text-xs text-slate-500">Tindakan ini akan menghapus data secara permanen dari daftar dashboard.</p>
+        <div class="flex gap-3 pt-1">
+          <button type="button" id="btn-cancel-delete-modal" class="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50">
+            Batal
+          </button>
+          <button type="button" id="btn-execute-delete" class="flex-1 py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm shadow-sm">
+            Ya, Hapus Permanen
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 7. MODAL: LOGIN GURU                                                  -->
+  <!-- ===================================================================== -->
+  <div id="modal-teacher-login" class="fixed inset-0 z-50 hidden bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-md w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-base">Login Dashboard Guru</h3>
+        <button type="button" id="btn-close-teacher-modal" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="teacher-login-form" class="p-6 space-y-4">
+        <div>
+          <label for="input-teacher-pin" class="block text-sm font-semibold text-slate-700 mb-1.5">Masukkan PIN Akses Guru</label>
+          <input
+            type="password"
+            id="input-teacher-pin"
+            placeholder="Masukkan PIN..."
+            class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-sky-600 focus:ring-4 focus:ring-sky-600/10 outline-none font-mono-code text-sm"
+            required
+          />
+          <p class="text-xs text-slate-500 mt-2">
+            PIN Default Pengawas: <code class="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-800">GURU2026</code>
+          </p>
+        </div>
+        <div class="flex gap-2 pt-2">
+          <button type="button" id="btn-cancel-teacher-login" class="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50">
+            Batal
+          </button>
+          <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+            Masuk Dashboard
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 8. MODAL: KONFIRMASI SELESAI UJIAN                                    -->
+  <!-- ===================================================================== -->
+  <div id="modal-confirm-submit" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-md w-full bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4">
+      <div class="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+      </div>
+      <div>
+        <h3 class="text-lg font-extrabold text-slate-900">Kirim Jawaban Sekarang?</h3>
+        <p class="text-sm text-slate-600 mt-1">
+          Setelah jawaban dikirim, Anda tidak dapat mengubah kembali isi pseudocode yang telah ditulis.
+        </p>
+      </div>
+      <div id="submit-warning-empty" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 font-medium">
+        Perhatian: Salah satu kolom jawaban Anda masih terlihat sangat singkat atau kosong.
+      </div>
+      <div class="flex gap-3 pt-2">
+        <button type="button" id="btn-cancel-submit" class="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50">
+          Periksa Lagi
+        </button>
+        <button type="button" id="btn-confirm-submit" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">
+          Ya, Kirim Jawaban
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 9. MODAL: CEK JAWABAN & KOREKSI MANUAL GURU                           -->
+  <!-- ===================================================================== -->
+  <div id="modal-manual-grading" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="max-w-3xl w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base">Lembar Jawaban &amp; Koreksi Manual</h3>
+          <p id="grade-modal-student-info" class="text-xs text-slate-300">Nama Siswa • Kelas</p>
+        </div>
+        <button type="button" id="btn-close-grade-modal" class="text-slate-400 hover:text-white text-2xl leading-none">&times;</button>
+      </div>
+
+      <div class="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
+        <!-- Ringkasan Keamanan & Analisis Otomatis -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1">
+            <span class="font-bold text-slate-700 uppercase">Status Keamanan Ujian:</span>
+            <p id="grade-modal-security-status" class="font-semibold text-emerald-700">Aman (0 Pelanggaran)</p>
+            <p id="grade-modal-violation-logs" class="text-slate-500 text-[11px]"></p>
+          </div>
+          <div class="bg-sky-50 border border-sky-200 rounded-xl p-3.5 text-xs space-y-1">
+            <span class="font-bold text-sky-900 uppercase">Analisis Kata Kunci Otomatis:</span>
+            <p id="grade-modal-auto-notes" class="text-sky-800 leading-relaxed"></p>
+          </div>
+        </div>
+
+        <!-- Jawaban Soal 1 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase text-sky-700">Jawaban Nomor 1 (HTML &amp; CSS dalam Pseudocode)</span>
+            <span id="grade-modal-q1-auto" class="text-xs font-mono-code font-semibold text-slate-600">Skor Sistem: 0/50</span>
+          </div>
+          <pre id="grade-modal-q1-text" class="w-full p-4 rounded-xl bg-slate-900 text-emerald-300 font-mono-code text-xs whitespace-pre-wrap leading-relaxed border border-slate-700 min-h-[110px]"></pre>
+        </div>
+
+        <!-- Jawaban Soal 2 -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase text-indigo-700">Jawaban Nomor 2 (Logika Diskon JS dalam Pseudocode)</span>
+            <span id="grade-modal-q2-auto" class="text-xs font-mono-code font-semibold text-slate-600">Skor Sistem: 0/50</span>
+          </div>
+          <pre id="grade-modal-q2-text" class="w-full p-4 rounded-xl bg-slate-900 text-sky-300 font-mono-code text-xs whitespace-pre-wrap leading-relaxed border border-slate-700 min-h-[130px]"></pre>
+        </div>
+
+        <!-- Form Input Nilai Manual -->
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <label for="input-manual-score" class="block text-sm font-bold text-slate-900">Penyesuaian Nilai Akhir Manual (0 - 100)</label>
+              <p class="text-xs text-slate-600">Ubah angka di bawah jika Anda ingin mengoreksi nilai hasil sistem.</p>
+            </div>
+            <input
+              type="number"
+              id="input-manual-score"
+              min="0"
+              max="100"
+              class="w-28 px-3.5 py-2.5 rounded-xl border-2 border-amber-400 bg-white font-mono-code text-lg font-extrabold text-center text-slate-900 focus:border-sky-600 outline-none"
+            />
+          </div>
+          <div>
+            <label for="input-teacher-feedback" class="block text-xs font-semibold text-slate-700 mb-1">Catatan Koreksi Guru (Opsional):</label>
+            <input
+              type="text"
+              id="input-teacher-feedback"
+              placeholder="Contoh: Logika percabangan sudah tepat, penulisan pseudocode rapi."
+              class="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-white text-xs focus:border-sky-600 outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-3">
+        <button type="button" id="btn-cancel-grade-modal" class="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-white">
+          Tutup
+        </button>
+        <button type="button" id="btn-save-manual-grade" class="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-sm">
+          Simpan Perubahan Nilai
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 10. MODAL: PANDUAN INTEGRASI GOOGLE SHEETS (GITHUB PAGES)             -->
+  <!-- ===================================================================== -->
+  <div id="modal-gsheet-guide" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-2xl w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-base">Panduan Hosting GitHub Pages &amp; Google Sheets</h3>
+        <button type="button" id="btn-close-gsheet-modal" class="text-slate-400 hover:text-white text-2xl leading-none">&times;</button>
+      </div>
+      <div class="p-6 space-y-4 text-xs sm:text-sm text-slate-700 max-h-[75vh] overflow-y-auto leading-relaxed">
+        <p>
+          Saat ini aplikasi menyimpan data secara langsung di browser (<code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono-code">localStorage</code>) sehingga Anda bisa langsung menguji simulasi siswa dan dashboard guru di perangkat ini.
+        </p>
+        <p>
+          Jika Anda mengunggah file <code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono-code">index.html</code> ini ke <strong>GitHub Pages</strong> untuk diakses dari HP masing-masing siswa, tambahkan URL Web App dari <strong>Google Apps Script</strong> pada variabel <code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono-code">GOOGLE_SCRIPT_URL</code> di dalam kode JavaScript agar semua jawaban siswa terkumpul otomatis ke satu Google Spreadsheet.
+        </p>
+        <div class="bg-slate-900 text-slate-100 p-4 rounded-xl font-mono-code text-xs overflow-x-auto">
+          <p class="text-slate-400 mb-2">// Contoh Kode Google Apps Script (Otomatis Hapus Pengerjaan Lama jika Siswa Submit 2x):</p>
+<pre>function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var data = JSON.parse(e.postData.contents);
+  var normName = String(data.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+  var normClass = String(data.className || "").trim().toUpperCase().replace(/\s+/g, " ");
+
+  // Hapus baris pengerjaan pertama/sebelumnya jika siswa mengerjakan 2x
+  var rows = sheet.getDataRange().getValues();
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var rowName = String(rows[i][1] || "").trim().toLowerCase().replace(/\s+/g, " ");
+    var rowClass = String(rows[i][2] || "").trim().toUpperCase().replace(/\s+/g, " ");
+    if (rowName === normName && rowClass === normClass) {
+      sheet.deleteRow(i + 1);
+    }
+  }
+
+  sheet.appendRow([
+    new Date(), data.name, data.className,
+    data.autoScore, data.finalScore, data.violations,
+    data.answer1, data.answer2
+  ]);
+  return ContentService.createTextOutput(JSON.stringify({status: "ok"}))
+    .setMimeType(ContentService.MimeType.JSON);
+}</pre>
+        </div>
+      </div>
+      <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button type="button" id="btn-ok-gsheet-modal" class="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold text-sm">
+          Mengerti
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 11. MODAL: PANDUAN PENGUNCIAN HP TINGKAT OS & BATASAN BROWSER         -->
+  <!-- ===================================================================== -->
+  <div id="modal-mobile-lock-guide" class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-2xl w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-base">Proteksi HP Siswa (Browser vs Kunci Tingkat OS)</h3>
+        <button type="button" id="btn-close-mobile-guide" class="text-slate-400 hover:text-white text-2xl leading-none">&times;</button>
+      </div>
+      <div class="p-6 space-y-4 text-xs sm:text-sm text-slate-700 max-h-[75vh] overflow-y-auto leading-relaxed">
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-900 space-y-1.5">
+          <p class="font-bold">Catatan Teknis Keamanan Web Seluler:</p>
+          <p class="text-xs">
+            Browser web standar (Chrome, Safari, Samsung Internet) secara keamanan sistem operasi tidak memiliki akses langsung ke API native <code class="bg-amber-100 px-1 rounded font-mono-code">FLAG_SECURE</code> Android. Oleh karena itu, aplikasi ini menerapkan <strong>Lapisan Deteksi Aktif</strong>: layar hitam seketika (<em>Blackout Shield</em>) saat terdeteksi sentuhan 3 jari, usapan tepi layar, tombol Volume/Power, <em>blur/freeze</em>, serta <strong>Forensic Watermark</strong> identitas siswa.
+          </p>
+        </div>
+
+        <div class="space-y-3">
+          <h4 class="font-bold text-slate-900 text-sm">Rekomendasi Penguncian 100% Sebelum Ujian Dimulai (Wajibkan di Kelas):</h4>
+          
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-1.5">
+            <p class="font-bold text-emerald-700">1. Pengguna HP Android — Aktifkan "Sematkan Layar" (Screen Pinning)</p>
+            <ol class="list-decimal pl-5 text-xs space-y-1 text-slate-600">
+              <li>Buka <strong>Setelan (Settings)</strong> &rarr; <strong>Keamanan &amp; Privasi</strong> &rarr; aktifkan <strong>Sematkan Layar / App Pinning</strong>.</li>
+              <li>Buka halaman ujian CBT ini di Chrome, lalu tekan tombol <strong>Recent Apps (Kotak/Garis Tiga)</strong>.</li>
+              <li>Ketuk ikon Chrome di bagian atas kartu aplikasi &rarr; pilih <strong>Sematkan (Pin)</strong>.</li>
+              <li>Siswa <strong>tidak akan bisa keluar, minimize, membuka notifikasi, maupun split-screen</strong> tanpa memasukkan PIN/pola kunci HP.</li>
+            </ol>
+          </div>
+
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-1.5">
+            <p class="font-bold text-sky-700">2. Pengguna iPhone (iOS) — Aktifkan "Akses Terpandu" (Guided Access)</p>
+            <ol class="list-decimal pl-5 text-xs space-y-1 text-slate-600">
+              <li>Buka <strong>Pengaturan (Settings)</strong> &rarr; <strong>Aksesibilitas</strong> &rarr; nyalakan <strong>Akses Terpandu (Guided Access)</strong>.</li>
+              <li>Buka halaman ujian CBT ini di Safari, lalu tekan <strong>Tombol Samping (Power) 3 kali dengan cepat</strong> &rarr; ketuk <strong>Mulai</strong>.</li>
+              <li>Tombol Home/Swipe keluar dan tombol fisik lainnya otomatis dikunci oleh iOS selama ujian.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+      <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button type="button" id="btn-ok-mobile-guide" class="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold text-sm">
+          Tutup Panduan
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT LOGIC: KEAMANAN, UJIAN, AUTO-GRADING & DASHBOARD GURU      -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // KONFIGURASI SISTEM
+      // =====================================================================
+      const TEACHER_PIN = 'GURU2026';
+      const STORAGE_KEY_ACTIVE = 'kka_cbt_active_students_v1';
+      const STORAGE_KEY_FINISHED = 'kka_cbt_finished_students_v1';
+      const EXAM_DURATION_SECONDS = 30 * 60; // 30 Menit
+      const MAX_VIOLATIONS = 3;
+      // Opsional: Isi URL Web App Google Apps Script jika di-hosting online di GitHub Pages
+      const GOOGLE_SCRIPT_URL = '';
+
+      // =====================================================================
+      // STATE APLIKASI
+      // =====================================================================
+      let currentSession = null; // Menyimpan sesi siswa yang sedang ujian
+      let examTimerInterval = null;
+      let watermarkInterval = null;
+      let liveSyncInterval = null;
+      let isExamLocked = false;
+      let violationCooldown = false;
+      let currentlyGradingStudentId = null;
+      let selectedFinishedIds = new Set();
+      let pendingDeleteAction = null; // { type: 'single-finished' | 'bulk-finished' | 'single-active' | 'all', ids: [] }
+      let baselineViewportWidth = window.innerWidth;
+      let baselineViewportHeight = window.innerHeight;
+      let lastInputLengthMap = { 'answer-q1': 0, 'answer-q2': 0 };
+
+      // Normalisasi identitas siswa untuk deteksi duplikat (Nama + Kelas)
+      function getStudentIdentityKey(name, className) {
+        const cleanName = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const cleanClass = String(className || '').trim().toUpperCase().replace(/\s+/g, ' ');
+        return `${cleanName}::${cleanClass}`;
+      }
+// ... existing code ... -->
+      function syncCurrentSessionToStorage() {
+        if (!currentSession) return;
+        const currentKey = getStudentIdentityKey(currentSession.name, currentSession.className);
+        // Pastikan hanya ada 1 sesi aktif per identitas siswa (hapus sesi aktif lama jika ada)
+        const active = getActiveStudents().filter(s =>
+          s.id === currentSession.id || getStudentIdentityKey(s.name, s.className) !== currentKey
+        );
+        const idx = active.findIndex(s => s.id === currentSession.id);
+        const snapshot = {
+          ...currentSession,
+          identityKey: currentKey,
+          lastPing: Date.now()
+        };
+        if (idx >= 0) {
+          active[idx] = snapshot;
+        } else {
+          active.push(snapshot);
+        }
+        saveActiveStudents(active);
+      }
+
+      function removeSessionFromActive(sessionId, identityKey = null) {
+        const active = getActiveStudents().filter(s => {
+          if (s.id === sessionId) return false;
+          if (identityKey && getStudentIdentityKey(s.name, s.className) === identityKey) return false;
+          return true;
+        });
+        saveActiveStudents(active);
+      }
+// ... existing code ... -->
+        const ans1 = document.getElementById('answer-q1').value.trim();
+        const ans2 = document.getElementById('answer-q2').value.trim();
+        const grading = evaluatePseudocodeAnswers(ans1, ans2, currentSession.violations);
+        const identityKey = getStudentIdentityKey(currentSession.name, currentSession.className);
+
+        // Cek apakah siswa ini sudah pernah menyelesaikan ujian sebelumnya (mengerjakan 2x)
+        const existingFinished = getFinishedStudents();
+        const duplicateEntries = existingFinished.filter(
+          item => getStudentIdentityKey(item.name, item.className) === identityKey
+        );
+        const isDuplicateSubmission = duplicateEntries.length > 0;
+        const previousAttemptCount = duplicateEntries.reduce(
+          (maxCount, item) => Math.max(maxCount, Number(item.attemptNumber) || 1),
+          0
+        );
+
+        const finishedRecord = {
+          id: currentSession.id,
+          identityKey: identityKey,
+          name: currentSession.name,
+          className: currentSession.className,
+          startTime: currentSession.startTime,
+          finishTime: formatTimeNow(),
+          finishReason: finishReason,
+          violations: currentSession.violations,
+          violationLogs: currentSession.violationLogs,
+          answer1: ans1 || '(Tidak dijawab)',
+          answer2: ans2 || '(Tidak dijawab)',
+          score1: grading.score1,
+          score2: grading.score2,
+          autoScore: grading.autoScore,
+          finalScore: grading.autoScore,
+          analysisSummary: grading.analysisSummary,
+          teacherFeedback: '',
+          replacedPrevious: isDuplicateSubmission,
+          attemptNumber: previousAttemptCount + 1
+        };
+
+        // Hapus dari daftar aktif (berdasarkan ID maupun identitas sama)
+        removeSessionFromActive(currentSession.id, identityKey);
+
+        // Deduplikasi otomatis: hapus pengerjaan pertama/sebelumnya dan simpan pengerjaan terbaru
+        const deduplicatedList = existingFinished.filter(
+          item => getStudentIdentityKey(item.name, item.className) !== identityKey
+        );
+        deduplicatedList.unshift(finishedRecord);
+        saveFinishedStudents(deduplicatedList);
+
+        // Opsional: Kirim ke Google Sheets jika URL diisi
+// ... existing code ... -->
+        document.getElementById('receipt-name').textContent = finishedRecord.name;
+        document.getElementById('receipt-class').textContent = finishedRecord.className;
+        document.getElementById('receipt-time').textContent = finishedRecord.finishTime + (isDuplicateSubmission ? ' (Pembaruan Pengerjaan ke-' + finishedRecord.attemptNumber + ')' : '');
+        document.getElementById('receipt-security').textContent =
+          finishedRecord.violations === 0
+            ? 'Aman (0 Pelanggaran)'
+            : `${finishedRecord.violations}x Pelanggaran (${finishReason})`;
+        document.getElementById('receipt-security').className =
+          finishedRecord.violations === 0 ? 'font-semibold text-emerald-600' : 'font-semibold text-red-600';
+
+        if (isDuplicateSubmission) {
+          showToast('Pengerjaan pertama otomatis digantikan oleh hasil terbaru Anda.', 'info');
+        }
+
+        currentSession = null;
+// ... existing code ... -->
+      function renderTeacherDashboard() {
+        const activeList = getActiveStudents();
+        const finishedList = getFinishedStudents();
+        const searchQuery = (document.getElementById('filter-student-search').value || '').trim().toLowerCase();
+
+        // Bersihkan ID terpilih yang sudah tidak ada di daftar selesai
+        const validFinishedIds = new Set(finishedList.map(s => s.id));
+        selectedFinishedIds.forEach(id => {
+          if (!validFinishedIds.has(id)) selectedFinishedIds.delete(id);
+        });
+        updateBulkDeleteButtonUI();
+
+        // Update kartu statistik
+        document.getElementById('stat-active-count').textContent = activeList.length;
+// ... existing code ... -->
+                <td class="py-3.5 px-4 text-xs font-mono-code text-slate-600">${totalChars} karakter diketik</td>
+                <td class="py-3.5 px-4">${secBadge}</td>
+                <td class="py-3.5 px-5 text-right">
+                  <div class="inline-flex items-center justify-end gap-1.5">
+                    <button type="button" data-force-finish="${escapeHtml(s.id)}" class="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-semibold transition">
+                      Selesaikan
+                    </button>
+                    <button type="button" data-delete-active="${escapeHtml(s.id)}" title="Hapus Sesi Aktif" class="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition">
+                      Hapus
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+
+        // Render Tabel 2: Siswa Selesai
+        const filteredFinished = finishedList.filter(s =>
+          s.name.toLowerCase().includes(searchQuery) ||
+          s.className.toLowerCase().includes(searchQuery)
+        );
+
+        const selectAllCheckbox = document.getElementById('checkbox-select-all-finished');
+        if (selectAllCheckbox) {
+          selectAllCheckbox.checked = filteredFinished.length > 0 && filteredFinished.every(s => selectedFinishedIds.has(s.id));
+        }
+
+        const finishedTbody = document.getElementById('table-finished-students');
+        if (filteredFinished.length === 0) {
+          finishedTbody.innerHTML = `
+            <tr>
+              <td colspan="8" class="py-8 px-5 text-center text-slate-400 text-xs sm:text-sm">
+                Belum ada data siswa yang menyelesaikan ujian. Klik <strong>"+ Muat Data Simulasi"</strong> di kanan atas untuk mencoba contoh data.
+              </td>
+            </tr>
+          `;
+        } else {
+          finishedTbody.innerHTML = filteredFinished.map(s => {
+            const isChecked = selectedFinishedIds.has(s.id);
+            const isDisq = s.violations >= MAX_VIOLATIONS;
+            const secStatus = isDisq
+              ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800">Diskualifikasi (${s.violations}x)</span>`
+              : s.violations > 0
+                ? `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">${s.violations}x Pelanggaran</span>`
+                : `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Aman (0x)</span>`;
+
+            const scoreColor = s.finalScore >= 75 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-amber-700 bg-amber-50 border-amber-200';
+            const duplicateBadge = s.replacedPrevious
+              ? `<span class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 text-[10px] font-semibold">Re-submit (Pengerjaan ke-1 otomatis dihapus)</span>`
+              : '';
+
+            return `
+              <tr class="${isChecked ? 'bg-red-50/40' : 'hover:bg-slate-50/80'} transition">
+                <td class="py-3.5 pl-5 pr-2">
+                  <input type="checkbox" data-select-finished="${escapeHtml(s.id)}" ${isChecked ? 'checked' : ''} class="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer" />
+                </td>
+                <td class="py-3.5 px-4">
+                  <div class="font-semibold text-slate-900">${escapeHtml(s.name)}</div>
+                  ${duplicateBadge}
+                  ${s.teacherFeedback ? `<div class="text-[11px] text-teal-700 mt-0.5">Catatan: ${escapeHtml(s.teacherFeedback)}</div>` : ''}
+                </td>
+                <td class="py-3.5 px-4 font-mono-code text-xs font-bold text-sky-700">${escapeHtml(s.className)}</td>
+                <td class="py-3.5 px-4 text-xs text-slate-600">${escapeHtml(s.finishTime)}</td>
+                <td class="py-3.5 px-4">${secStatus}</td>
+                <td class="py-3.5 px-4 font-mono-code text-xs font-semibold text-slate-600">${s.autoScore} / 100</td>
+                <td class="py-3.5 px-4">
+                  <span class="px-3 py-1 rounded-lg border font-mono-code text-sm font-extrabold ${scoreColor}">
+                    ${s.finalScore}
+                  </span>
+                </td>
+                <td class="py-3.5 px-5 text-right">
+                  <div class="inline-flex items-center justify-end gap-1.5">
+                    <button type="button" data-open-grade="${escapeHtml(s.id)}" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5">
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      </svg>
+                      Cek Jawaban
+                    </button>
+                    <button type="button" data-delete-finished="${escapeHtml(s.id)}" title="Hapus Hasil Pengerjaan Siswa Ini" class="p-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 transition inline-flex items-center justify-center">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+      }
+
+      function updateBulkDeleteButtonUI() {
+        const bulkBtn = document.getElementById('btn-delete-selected');
+        const countSpan = document.getElementById('selected-delete-count');
+        if (!bulkBtn || !countSpan) return;
+        countSpan.textContent = String(selectedFinishedIds.size);
+        bulkBtn.classList.toggle('hidden', selectedFinishedIds.size === 0);
+      }
+
+      // Handler Checkbox Pilih Semua & Pilih Satuan
+      document.getElementById('checkbox-select-all-finished').addEventListener('change', function (e) {
+        const finishedList = getFinishedStudents();
+        const searchQuery = (document.getElementById('filter-student-search').value || '').trim().toLowerCase();
+        const filtered = finishedList.filter(s =>
+          s.name.toLowerCase().includes(searchQuery) ||
+          s.className.toLowerCase().includes(searchQuery)
+        );
+        if (e.target.checked) {
+          filtered.forEach(s => selectedFinishedIds.add(s.id));
+        } else {
+          filtered.forEach(s => selectedFinishedIds.delete(s.id));
+        }
+        renderTeacherDashboard();
+      });
+
+      document.getElementById('table-finished-students').addEventListener('change', function (e) {
+        const cb = e.target.closest('[data-select-finished]');
+        if (!cb) return;
+        const id = cb.getAttribute('data-select-finished');
+        if (cb.checked) {
+          selectedFinishedIds.add(id);
+        } else {
+          selectedFinishedIds.delete(id);
+        }
+        renderTeacherDashboard();
+      });
+
+      // Modal Konfirmasi Hapus (Satuan, Terpilih, Sesi Aktif, atau Reset Semua)
+      function openDeleteConfirmModal(actionConfig) {
+        pendingDeleteAction = actionConfig;
+        const titleEl = document.getElementById('delete-modal-title');
+        const descEl = document.getElementById('delete-modal-desc');
+        const listEl = document.getElementById('delete-modal-target-list');
+
+        titleEl.textContent = actionConfig.title;
+        descEl.textContent = actionConfig.description;
+        listEl.innerHTML = actionConfig.labels.map(lbl => `<div>• ${escapeHtml(lbl)}</div>`).join('');
+        document.getElementById('modal-confirm-delete').classList.remove('hidden');
+      }
+
+      function closeDeleteConfirmModal() {
+        pendingDeleteAction = null;
+        document.getElementById('modal-confirm-delete').classList.add('hidden');
+      }
+
+      ['btn-close-delete-modal', 'btn-cancel-delete-modal'].forEach(id => {
+        document.getElementById(id).addEventListener('click', closeDeleteConfirmModal);
+      });
+
+      document.getElementById('btn-execute-delete').addEventListener('click', function () {
+        if (!pendingDeleteAction) return;
+        const { type, ids } = pendingDeleteAction;
+
+        if (type === 'single-finished' || type === 'bulk-finished') {
+          const idSet = new Set(ids);
+          const remaining = getFinishedStudents().filter(s => !idSet.has(s.id));
+          saveFinishedStudents(remaining);
+          ids.forEach(id => selectedFinishedIds.delete(id));
+          showToast(`${ids.length} hasil pengerjaan siswa berhasil dihapus.`, 'success');
+        } else if (type === 'single-active') {
+          const idSet = new Set(ids);
+          const remainingActive = getActiveStudents().filter(s => !idSet.has(s.id));
+          saveActiveStudents(remainingActive);
+          showToast('Sesi aktif siswa berhasil dihapus.', 'success');
+        } else if (type === 'all') {
+          saveActiveStudents([]);
+          saveFinishedStudents([]);
+          selectedFinishedIds.clear();
+          showToast('Seluruh data ujian & simulasi telah dibersihkan.', 'info');
+        }
+
+        closeDeleteConfirmModal();
+        renderTeacherDashboard();
+      });
+
+      // Tombol Hapus Terpilih (Bulk Delete)
+      document.getElementById('btn-delete-selected').addEventListener('click', function () {
+        if (selectedFinishedIds.size === 0) return;
+        const finished = getFinishedStudents();
+        const targets = finished.filter(s => selectedFinishedIds.has(s.id));
+        if (targets.length === 0) return;
+
+        openDeleteConfirmModal({
+          type: 'bulk-finished',
+          ids: targets.map(t => t.id),
+          title: `Hapus ${targets.length} Data Siswa Terpilih`,
+          description: `Anda akan menghapus ${targets.length} hasil pengerjaan siswa berikut dari daftar selesai:`,
+          labels: targets.map(t => `${t.name} (${t.className}) — Nilai: ${t.finalScore}`)
+        });
+      });
+
+      // Tombol Pembersihan Duplikat Manual (Simpan Pengerjaan Terakhir Tiap Siswa)
+      document.getElementById('btn-deduplicate-manual').addEventListener('click', function () {
+        const finished = getFinishedStudents();
+        if (finished.length === 0) {
+          showToast('Belum ada data siswa selesai untuk diperiksa.', 'info');
+          return;
+        }
+
+        const seenKeys = new Set();
+        const uniqueLatest = [];
+        let removedCount = 0;
+
+        // Urutan array index 0 adalah terbaru, sehingga entri pertama yang ditemui adalah yang terakhir dikerjakan
+        finished.forEach(item => {
+          const key = getStudentIdentityKey(item.name, item.className);
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            uniqueLatest.push(item);
+          } else {
+            removedCount++;
+          }
+        });
+
+        if (removedCount === 0) {
+          showToast('Tidak ditemukan data pengerjaan ganda. Semua data sudah bersih.', 'success');
+        } else {
+          // Tandai entri yang dipertahankan bahwa duplikat sebelumnya sudah dibersihkan
+          uniqueLatest.forEach(item => {
+            const key = getStudentIdentityKey(item.name, item.className);
+            const hadDup = finished.filter(f => getStudentIdentityKey(f.name, f.className) === key).length > 1;
+            if (hadDup) item.replacedPrevious = true;
+          });
+          saveFinishedStudents(uniqueLatest);
+          renderTeacherDashboard();
+          showToast(`${removedCount} data pengerjaan ganda terdahulu berhasil dihapus.`, 'success');
+        }
+      });
+
+      // Event Delegation pada tabel Dashboard Guru
+      document.getElementById('view-teacher-dashboard').addEventListener('click', function (e) {
+        const gradeBtn = e.target.closest('[data-open-grade]');
+        if (gradeBtn) {
+          const studentId = gradeBtn.getAttribute('data-open-grade');
+          openManualGradingModal(studentId);
+          return;
+        }
+
+        const delFinishedBtn = e.target.closest('[data-delete-finished]');
+        if (delFinishedBtn) {
+          const studentId = delFinishedBtn.getAttribute('data-delete-finished');
+          const target = getFinishedStudents().find(s => s.id === studentId);
+          if (target) {
+            openDeleteConfirmModal({
+              type: 'single-finished',
+              ids: [target.id],
+              title: 'Hapus Hasil Pengerjaan Siswa',
+              description: 'Hapus data hasil ujian siswa berikut (misal data uji coba / testing):',
+              labels: [`${target.name} (${target.className}) — Selesai ${target.finishTime} • Nilai: ${target.finalScore}`]
+            });
+          }
+          return;
+        }
+
+        const delActiveBtn = e.target.closest('[data-delete-active]');
+        if (delActiveBtn) {
+          const studentId = delActiveBtn.getAttribute('data-delete-active');
+          const target = getActiveStudents().find(s => s.id === studentId);
+          if (target) {
+            openDeleteConfirmModal({
+              type: 'single-active',
+              ids: [target.id],
+              title: 'Hapus Sesi Siswa Aktif',
+              description: 'Hapus sesi siswa yang sedang aktif/menggantung dari daftar pemantauan:',
+              labels: [`${target.name} (${target.className}) — Mulai ${target.startTime}`]
+            });
+          }
+          return;
+        }
+
+        const forceBtn = e.target.closest('[data-force-finish]');
+        if (forceBtn) {
+          const studentId = forceBtn.getAttribute('data-force-finish');
+          const active = getActiveStudents();
+          const target = active.find(s => s.id === studentId);
+          if (target) {
+            const identityKey = getStudentIdentityKey(target.name, target.className);
+            const grading = evaluatePseudocodeAnswers(target.answer1, target.answer2, target.violations);
+            removeSessionFromActive(studentId, identityKey);
+
+            // Deduplikasi juga saat sesi dihentikan pengawas
+            const existingFinished = getFinishedStudents();
+            const isDup = existingFinished.some(s => getStudentIdentityKey(s.name, s.className) === identityKey);
+            const finished = existingFinished.filter(s => getStudentIdentityKey(s.name, s.className) !== identityKey);
+
+            finished.unshift({
+              id: target.id,
+              identityKey: identityKey,
+              name: target.name,
+              className: target.className,
+              startTime: target.startTime,
+              finishTime: formatTimeNow(),
+              finishReason: 'Dihentikan Pengawas',
+              violations: target.violations,
+              violationLogs: target.violationLogs || [],
+              answer1: target.answer1 || '(Belum diisi)',
+              answer2: target.answer2 || '(Belum diisi)',
+              score1: grading.score1,
+              score2: grading.score2,
+              autoScore: grading.autoScore,
+              finalScore: grading.autoScore,
+              analysisSummary: grading.analysisSummary,
+              teacherFeedback: 'Sesi dihentikan oleh guru',
+              replacedPrevious: isDup,
+              attemptNumber: isDup ? 2 : 1
+            });
+            saveFinishedStudents(finished);
+            renderTeacherDashboard();
+            showToast(`Sesi ${target.name} dipindahkan ke daftar selesai.`, 'info');
+          }
+        }
+      });
+// ... existing code ... -->
+      // Reset Semua Data
+      document.getElementById('btn-clear-all-data').addEventListener('click', function () {
+        const activeCount = getActiveStudents().length;
+        const finishedCount = getFinishedStudents().length;
+        if (activeCount === 0 && finishedCount === 0) {
+          showToast('Data sudah kosong.', 'info');
+          return;
+        }
+        openDeleteConfirmModal({
+          type: 'all',
+          ids: [],
+          title: 'Reset Seluruh Data Ujian & Testing',
+          description: 'Seluruh data siswa aktif maupun siswa yang sudah selesai akan dihapus permanen:',
+          labels: [
+            `${activeCount} sesi siswa sedang mengerjakan`,
+            `${finishedCount} data hasil siswa selesai`
+          ]
+        });
+      });
+
+      // Export CSV
+// ... existing code ... -->
