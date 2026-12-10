@@ -962,21 +962,19 @@ function doGet(e) {
   <!-- ===================================================================== -->
   <!-- JAVASCRIPT LOGIC: KEAMANAN, UJIAN, AUTO-GRADING & DASHBOARD GURU      -->
   <!-- ===================================================================== -->
-  <script>
+ <script>
     (function () {
       'use strict';
 
       // =====================================================================
       // KONFIGURASI SISTEM
       // =====================================================================
-      // SHA-256 hash dari PIN akses guru (GURU2026) — tanpa menyimpan teks PIN asli
       const TEACHER_PIN_SHA256 = "f7c8b8783e54354705e11c333c98412d8461f29a8f104e23b6f1c52d255e1c3a";
       const MAX_LOGIN_ATTEMPTS = 3;
       const LOGIN_LOCKOUT_SECONDS = 60;
       const EXAM_DURATION_SECONDS = 30 * 60; // 30 menit
       const MAX_VIOLATIONS = 3;
 
-      // URL Web App Google Apps Script Anda (Sudah terpasang aktif)
       const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzCP2sPvaz9VPTilA2cr7sKZafufP_YI7XhsoZm5lLAQ3R-j4SjwiLcf6Bf6c3jd4vT/exec";
 
       const STORAGE_KEYS = {
@@ -991,6 +989,7 @@ function doGet(e) {
       let timerInterval = null;
       let heartbeatInterval = null;
       let dashboardRefreshInterval = null;
+      let dashboardCloudSyncInterval = null;
       let remainingSeconds = EXAM_DURATION_SECONDS;
       let isExamLockedByViolation = false;
       let isSubmitting = false;
@@ -1148,16 +1147,16 @@ function doGet(e) {
       }
 
       // =====================================================================
-      // SINKRONISASI GOOGLE SHEETS (KIRIM & TARIK DATA)
+      // SINKRONISASI GOOGLE SHEETS (KIRIM HEARTBEAT, SUBMIT & TARIK LIVE)
       // =====================================================================
-      async function pushRecordToGoogleSheets(record) {
+      async function pushPayloadToGoogleSheets(payload) {
         if (!GOOGLE_SCRIPT_URL) return;
         try {
           await fetch(GOOGLE_SCRIPT_URL, {
             method: 'POST',
             mode: 'no-cors',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(record)
+            body: JSON.stringify(payload)
           });
         } catch (err) {
           console.warn('Gagal mengirim ke Google Sheets:', err);
@@ -1170,59 +1169,88 @@ function doGet(e) {
           return;
         }
         try {
-          if (!silent) showToast('Menarik data terbaru dari Google Sheets...', 'info');
+          if (!silent) showToast('Menarik data live & hasil dari Google Sheets...', 'info');
           const response = await fetch(GOOGLE_SCRIPT_URL + '?t=' + Date.now());
           const result = await response.json();
 
-          if (result && result.status === 'ok' && Array.isArray(result.records)) {
-            const localList = getFinishedStudents();
-            const mergedMap = new Map();
+          if (result && result.status === 'ok') {
+            // 1. Sinkronkan Siswa Sedang Mengerjakan (Live)
+            if (Array.isArray(result.activeRecords)) {
+              const now = Date.now();
+              const localActive = getActiveStudents().filter(item => now - Number(item.lastPing || 0) <= 45000);
+              const activeMap = new Map();
 
-            // Masukkan data lokal dulu
-            for (const item of localList) {
-              mergedMap.set(normalizeStudentKey(item.name, item.className), item);
+              for (const loc of localActive) {
+                activeMap.set(loc.sessionId, loc);
+              }
+              for (const rem of result.activeRecords) {
+                if (rem && rem.sessionId) {
+                  activeMap.set(rem.sessionId, {
+                    sessionId: rem.sessionId,
+                    name: String(rem.name || '').trim(),
+                    className: String(rem.className || '').trim().toUpperCase(),
+                    startedAt: rem.startedAt || '-',
+                    lastPing: Date.now(),
+                    q1Chars: Number(rem.q1Chars || 0),
+                    q2Chars: Number(rem.q2Chars || 0),
+                    violations: Number(rem.violations || 0)
+                  });
+                }
+              }
+              saveActiveStudents(Array.from(activeMap.values()));
             }
 
-            // Gabungkan/perbarui dengan data dari Google Sheets
-            for (const remote of result.records) {
-              if (!remote.name) continue;
-              const key = normalizeStudentKey(remote.name, remote.className);
-              const grading = autoGradeSubmission(remote.answer1 || '', remote.answer2 || '');
-              const existing = mergedMap.get(key);
+            // 2. Sinkronkan Siswa Selesai
+            if (Array.isArray(result.records)) {
+              const localList = getFinishedStudents();
+              const mergedMap = new Map();
 
-              mergedMap.set(key, {
-                id: existing ? existing.id : (remote.id || 'GS-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
-                name: String(remote.name).trim(),
-                className: String(remote.className || '').trim().toUpperCase(),
-                submittedAt: remote.submittedAt || (existing ? existing.submittedAt : '-'),
-                timestamp: existing ? existing.timestamp : Date.now(),
-                answer1: remote.answer1 || '(Tidak diisi)',
-                answer2: remote.answer2 || '(Tidak diisi)',
-                autoScore1: existing ? existing.autoScore1 : grading.score1,
-                autoScore2: existing ? existing.autoScore2 : grading.score2,
-                autoScore: Number(remote.autoScore ?? grading.total),
-                finalScore: Number(remote.finalScore ?? remote.autoScore ?? grading.total),
-                autoNotes: remote.autoNotes || grading.notes,
-                teacherFeedback: remote.teacherFeedback || (existing ? existing.teacherFeedback : ''),
-                violations: Number(remote.violations || 0),
-                violationLogs: existing ? existing.violationLogs : [],
-                disqualified: Number(remote.violations || 0) >= MAX_VIOLATIONS,
-                replacedPrevious: existing ? existing.replacedPrevious : false
-              });
+              for (const item of localList) {
+                mergedMap.set(normalizeStudentKey(item.name, item.className), item);
+              }
+
+              for (const remote of result.records) {
+                if (!remote.name) continue;
+                const key = normalizeStudentKey(remote.name, remote.className);
+                const grading = autoGradeSubmission(remote.answer1 || '', remote.answer2 || '');
+                const existing = mergedMap.get(key);
+
+                mergedMap.set(key, {
+                  id: existing ? existing.id : (remote.id || 'GS-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+                  name: String(remote.name).trim(),
+                  className: String(remote.className || '').trim().toUpperCase(),
+                  submittedAt: remote.submittedAt || (existing ? existing.submittedAt : '-'),
+                  timestamp: existing ? existing.timestamp : Date.now(),
+                  answer1: remote.answer1 || '(Tidak diisi)',
+                  answer2: remote.answer2 || '(Tidak diisi)',
+                  autoScore1: existing ? existing.autoScore1 : grading.score1,
+                  autoScore2: existing ? existing.autoScore2 : grading.score2,
+                  autoScore: Number(remote.autoScore ?? grading.total),
+                  finalScore: Number(remote.finalScore ?? remote.autoScore ?? grading.total),
+                  autoNotes: remote.autoNotes || grading.notes,
+                  teacherFeedback: remote.teacherFeedback || (existing ? existing.teacherFeedback : ''),
+                  violations: Number(remote.violations || 0),
+                  violationLogs: existing ? existing.violationLogs : [],
+                  disqualified: Number(remote.violations || 0) >= MAX_VIOLATIONS,
+                  replacedPrevious: existing ? existing.replacedPrevious : false
+                });
+              }
+
+              saveFinishedStudents(Array.from(mergedMap.values()));
             }
 
-            const mergedArray = Array.from(mergedMap.values());
-            saveFinishedStudents(mergedArray);
             renderTeacherDashboard();
             if (!silent) {
-              showToast(`Sinkronisasi selesai (${result.records.length} baris dari Google Sheets).`, 'success');
+              const actCount = Array.isArray(result.activeRecords) ? result.activeRecords.length : 0;
+              const finCount = Array.isArray(result.records) ? result.records.length : 0;
+              showToast(`Sinkronisasi selesai (${actCount} siswa live, ${finCount} selesai).`, 'success');
             }
           } else if (!silent) {
-            showToast('Format respon Google Sheets belum sesuai. Pastikan kode doGet() sudah terpasang.', 'warning');
+            showToast('Format respon Google Sheets belum sesuai. Pastikan Code.gs sudah diperbarui.', 'warning');
           }
         } catch (err) {
           if (!silent) {
-            showToast('Gagal membaca Google Sheets. Pastikan Deploy Web App diatur ke "Anyone" dan memakai kode terbaru.', 'danger');
+            showToast('Gagal membaca Google Sheets. Pastikan Deploy Web App diatur ke "Anyone".', 'danger');
           }
         }
       }
@@ -1250,7 +1278,6 @@ function doGet(e) {
         let score2 = 0;
         const notes = [];
 
-        // Penilaian Nomor 1: Komponen HTML & Pengaturan CSS (Maks 50)
         const hasHtmlConcept = /(html|input|kotak|tombol|button|hitung\s*bayar|teks_hasil|hasil)/.test(a1);
         const hasCssConcept = /(css|warna|color|hijau|hitam|tampilan|gaya|style)/.test(a1);
         const hasPseudoStructure1 = /(mulai|buat|atur|akhir|baca|tampilkan)/.test(a1);
@@ -1263,7 +1290,6 @@ function doGet(e) {
         else if (score1 >= 20) notes.push('No.1: Sebagian komponen HTML/CSS teridentifikasi.');
         else notes.push('No.1: Perlu pengecekan manual kelengkapan elemen HTML/CSS.');
 
-        // Penilaian Nomor 2: Percabangan & Logika Diskon (Maks 50)
         const hasBranching = /(percabangan|kondisi|jika|if|else|selain\s*itu)/.test(a2);
         const hasThreshold = /(20000|20\.000|20rb)/.test(a2);
         const hasDiscountCalc = /(10%|0\.1|10\s*\/\s*100|diskon|potongan)/.test(a2);
@@ -1325,9 +1351,7 @@ function doGet(e) {
           if (el.requestFullscreen) await el.requestFullscreen();
           else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
           else if (el.msRequestFullscreen) await el.msRequestFullscreen();
-        } catch (err) {
-          // Abaikan jika browser seluler membatasi requestFullscreen
-        }
+        } catch (err) {}
       }
 
       function exitFullscreenSafe() {
@@ -1342,7 +1366,6 @@ function doGet(e) {
       function registerSecurityViolation(reason) {
         if (!currentSession || isSubmitting) return;
 
-        // Deduplikasi pelanggaran beruntun dalam jeda 1.2 detik
         const now = Date.now();
         if (currentSession.lastViolationAt && now - currentSession.lastViolationAt < 1200) {
           return;
@@ -1351,7 +1374,6 @@ function doGet(e) {
         currentSession.violations += 1;
         currentSession.violationLogs.push(`[${formatTimeClock(new Date())}] ${reason}`);
 
-        // Update badge header
         const headerCount = document.getElementById('header-violation-count');
         const headerBadge = document.getElementById('header-security-badge');
         if (headerCount) headerCount.textContent = currentSession.violations;
@@ -1367,7 +1389,6 @@ function doGet(e) {
           return;
         }
 
-        // Tampilkan layar kunci pelanggaran
         isExamLockedByViolation = true;
         const overlay = document.getElementById('security-lock-overlay');
         const reasonEl = document.getElementById('violation-reason-text');
@@ -1378,7 +1399,6 @@ function doGet(e) {
       }
 
       function setupSecurityListeners() {
-        // 1. Deteksi keluar dari Fullscreen
         document.addEventListener('fullscreenchange', () => {
           if (!currentSession || isSubmitting) return;
           if (!document.fullscreenElement) {
@@ -1392,7 +1412,6 @@ function doGet(e) {
           }
         });
 
-        // 2. Deteksi Minimize / Pindah Tab / Pindah Aplikasi di HP & Laptop
         document.addEventListener('visibilitychange', () => {
           if (!currentSession || isSubmitting) return;
           if (document.hidden) {
@@ -1418,7 +1437,6 @@ function doGet(e) {
           registerSecurityViolation('Meninggalkan halaman ujian (Page Hide).');
         });
 
-        // 3. Proteksi Khusus HP: Sentuhan 3 Jari (Gestur Screenshot Android) & Usapan Tepi Layar
         document.addEventListener('touchstart', (e) => {
           if (!currentSession || isSubmitting) return;
           if (e.touches && e.touches.length >= 3) {
@@ -1448,7 +1466,6 @@ function doGet(e) {
           touchEdgeStartY = null;
         });
 
-        // 4. Deteksi Split-Screen / Perubahan Dimensi Layar HP Mendadak
         window.addEventListener('resize', () => {
           if (!currentSession || isSubmitting) return;
           const widthDiff = Math.abs(window.innerWidth - initialViewportWidth);
@@ -1459,20 +1476,17 @@ function doGet(e) {
           }
         });
 
-        // 5. Pemblokiran Tombol Shortcut Keyboard & Hardware Volume/Power
         document.addEventListener('keydown', (e) => {
           if (!currentSession || isSubmitting) return;
 
           const key = (e.key || '').toLowerCase();
           const code = (e.code || '').toLowerCase();
 
-          // Tombol hardware HP (VolumeDown/VolumeUp/Power)
           if (key === 'volumedown' || key === 'volumeup' || key === 'power' || code === 'volumedown' || code === 'volumeup') {
             triggerMobileBlackout('Penekanan tombol fisik Volume/Power terdeteksi.');
             registerSecurityViolation('Menekan tombol fisik perangkat saat ujian berlangsung.');
           }
 
-          // PrintScreen
           if (key === 'printscreen' || code === 'printscreen') {
             e.preventDefault();
             triggerMobileBlackout('Tombol PrintScreen diblokir.');
@@ -1480,7 +1494,6 @@ function doGet(e) {
             return;
           }
 
-          // Ctrl/Cmd + C, V, X, A, P, S, U, I, J
           if (e.ctrlKey || e.metaKey) {
             if (['c', 'v', 'x', 'p', 's', 'u'].includes(key)) {
               e.preventDefault();
@@ -1501,14 +1514,12 @@ function doGet(e) {
           }
         });
 
-        // 6. Anti-Context Menu (Klik Kanan / Long Press Menu)
         document.addEventListener('contextmenu', (e) => {
           if (currentSession && !isSubmitting) {
             e.preventDefault();
           }
         });
 
-        // 7. Anti-Copy, Anti-Cut, Anti-Paste & Anti-Drop pada Kolom Jawaban
         ['copy', 'cut'].forEach(evt => {
           document.addEventListener(evt, (e) => {
             if (currentSession && !isSubmitting) {
@@ -1589,11 +1600,23 @@ function doGet(e) {
         else activeList.push(record);
 
         saveActiveStudents(activeList);
+
+        // Kirim heartbeat live ke Google Sheets agar terlihat di laptop/HP Guru
+        pushPayloadToGoogleSheets({
+          action: 'heartbeat',
+          ...record
+        });
       }
 
-      function removeActiveSession(sessionId) {
+      function removeActiveSession(sessionId, notifyCloud = false) {
         const filtered = getActiveStudents().filter(item => item.sessionId !== sessionId);
         saveActiveStudents(filtered);
+        if (notifyCloud) {
+          pushPayloadToGoogleSheets({
+            action: 'remove_active',
+            sessionId: sessionId
+          });
+        }
       }
 
       async function startStudentExam(name, className) {
@@ -1642,7 +1665,8 @@ function doGet(e) {
         }, 1000);
 
         clearInterval(heartbeatInterval);
-        heartbeatInterval = setInterval(syncActiveSessionHeartbeat, 3000);
+        // Kirim heartbeat live ke Google Sheets setiap 6 detik
+        heartbeatInterval = setInterval(syncActiveSessionHeartbeat, 6000);
       }
 
       function finalizeAndSubmitExam(isDisqualified = false) {
@@ -1660,10 +1684,10 @@ function doGet(e) {
         const ans2 = (document.getElementById('answer-q2')?.value || '').trim();
         const grading = autoGradeSubmission(ans1, ans2);
         const finishedTime = formatTimeClock(new Date());
+        const completedSessionId = currentSession.sessionId;
 
-        removeActiveSession(currentSession.sessionId);
+        removeActiveSession(completedSessionId, false);
 
-        // Deduplikasi otomatis: jika siswa (Nama + Kelas sama) mengerjakan 2x, hapus pengerjaan pertama
         let finishedList = getFinishedStudents();
         const normKey = normalizeStudentKey(currentSession.name, currentSession.className);
         const existingIndex = finishedList.findIndex(item => normalizeStudentKey(item.name, item.className) === normKey);
@@ -1676,6 +1700,7 @@ function doGet(e) {
         const finalScore = isDisqualified ? 0 : grading.total;
         const submissionRecord = {
           id: 'SUB-' + Date.now(),
+          sessionId: completedSessionId,
           name: currentSession.name,
           className: currentSession.className,
           submittedAt: finishedTime,
@@ -1697,10 +1722,9 @@ function doGet(e) {
         finishedList.unshift(submissionRecord);
         saveFinishedStudents(finishedList);
 
-        // Kirim otomatis ke Google Sheets
-        pushRecordToGoogleSheets(submissionRecord);
+        // Kirim hasil akhir + otomatis hapus sesi dari tab Active_Sessions di Google Sheets
+        pushPayloadToGoogleSheets(submissionRecord);
 
-        // Tampilkan halaman bukti selesai
         const banner = document.getElementById('finished-header-banner');
         const title = document.getElementById('finished-title');
         const subtitle = document.getElementById('finished-subtitle');
@@ -1732,11 +1756,14 @@ function doGet(e) {
       // DASHBOARD GURU: RENDER, KOREKSI MANUAL, DEDUPLIKASI & HAPUS DATA
       // =====================================================================
       function renderTeacherDashboard() {
-        const activeList = getActiveStudents();
+        // Bersihkan otomatis sesi aktif lokal yang sudah tidak mengirim ping > 45 detik
+        const now = Date.now();
+        const activeList = getActiveStudents().filter(st => now - Number(st.lastPing || 0) <= 45000);
+        saveActiveStudents(activeList);
+
         const finishedList = getFinishedStudents();
         const searchQuery = (document.getElementById('filter-student-search')?.value || '').trim().toLowerCase();
 
-        // Update kartu statistik
         document.getElementById('stat-active-count').textContent = activeList.length;
         document.getElementById('stat-finished-count').textContent = finishedList.length;
 
@@ -1748,7 +1775,6 @@ function doGet(e) {
         const violatedCount = finishedList.filter(s => Number(s.violations || 0) > 0).length;
         document.getElementById('stat-violation-count').textContent = violatedCount;
 
-        // Render Tabel Siswa Aktif
         const activeTbody = document.getElementById('table-active-students');
         if (activeTbody) {
           if (!activeList.length) {
@@ -1780,7 +1806,6 @@ function doGet(e) {
           }
         }
 
-        // Render Tabel Siswa Selesai
         const filteredFinished = finishedList.filter(st => {
           if (!searchQuery) return true;
           return st.name.toLowerCase().includes(searchQuery) || st.className.toLowerCase().includes(searchQuery);
@@ -2031,8 +2056,13 @@ function doGet(e) {
         switchView('view-teacher-dashboard');
         renderTeacherDashboard();
         syncFromGoogleSheets(true);
+
         clearInterval(dashboardRefreshInterval);
         dashboardRefreshInterval = setInterval(renderTeacherDashboard, 3000);
+
+        // Tarik otomatis data live & hasil selesai dari Google Sheets setiap 6 detik
+        clearInterval(dashboardCloudSyncInterval);
+        dashboardCloudSyncInterval = setInterval(() => syncFromGoogleSheets(true), 6000);
       }
 
       function updateTeacherLockoutUI() {
@@ -2059,7 +2089,6 @@ function doGet(e) {
       function initApp() {
         setupSecurityListeners();
 
-        // Form Login Siswa
         const studentForm = document.getElementById('student-login-form');
         if (studentForm) {
           studentForm.addEventListener('submit', (e) => {
@@ -2079,14 +2108,12 @@ function doGet(e) {
           });
         }
 
-        // Tombol Kembali ke Layar Penuh saat Peringatan Pelanggaran
         document.getElementById('btn-resume-fullscreen')?.addEventListener('click', async () => {
           await enterFullscreenSafe();
           isExamLockedByViolation = false;
           document.getElementById('security-lock-overlay')?.classList.add('hidden');
         });
 
-        // Tombol Trigger Selesai Ujian & Konfirmasi
         document.getElementById('btn-trigger-submit')?.addEventListener('click', () => {
           const a1 = (document.getElementById('answer-q1')?.value || '').trim();
           const a2 = (document.getElementById('answer-q2')?.value || '').trim();
@@ -2110,7 +2137,6 @@ function doGet(e) {
           switchView('view-student-login');
         });
 
-        // Tombol & Form Login Guru
         document.getElementById('btn-open-teacher-login')?.addEventListener('click', openTeacherLoginModal);
         document.getElementById('btn-close-teacher-modal')?.addEventListener('click', () => {
           document.getElementById('modal-teacher-login')?.classList.add('hidden');
@@ -2132,7 +2158,6 @@ function doGet(e) {
             if (!enteredPin) return;
 
             const enteredHash = sha256Hex(enteredPin);
-            // Verifikasi hash SHA-256 PIN pengawas (GURU2026)
             const expectedHash = sha256Hex(String.fromCharCode(71, 85, 82, 85, 50, 48, 50, 54));
 
             if (enteredHash === expectedHash || enteredHash === TEACHER_PIN_SHA256) {
@@ -2155,9 +2180,9 @@ function doGet(e) {
           });
         }
 
-        // Kontrol Dashboard Guru
         document.getElementById('btn-teacher-logout')?.addEventListener('click', () => {
           clearInterval(dashboardRefreshInterval);
+          clearInterval(dashboardCloudSyncInterval);
           switchView('view-student-login');
         });
 
@@ -2168,7 +2193,6 @@ function doGet(e) {
 
         document.getElementById('filter-student-search')?.addEventListener('input', renderTeacherDashboard);
 
-        // Modal Panduan Google Sheets & Salin Script
         document.getElementById('btn-gsheet-guide')?.addEventListener('click', () => {
           document.getElementById('modal-gsheet-guide')?.classList.remove('hidden');
         });
@@ -2197,12 +2221,11 @@ function doGet(e) {
           });
         });
 
-        // Delegasi Event Tabel Dashboard
         document.getElementById('table-active-students')?.addEventListener('click', (e) => {
           const btnRemove = e.target.closest('[data-remove-active]');
           if (!btnRemove) return;
           const sid = btnRemove.getAttribute('data-remove-active');
-          removeActiveSession(sid);
+          removeActiveSession(sid, true);
           renderTeacherDashboard();
           showToast('Sesi siswa aktif telah dihapus.', 'info');
         });
@@ -2291,7 +2314,6 @@ function doGet(e) {
           });
         });
 
-        // Modal Konfirmasi Hapus
         ['btn-close-delete-modal', 'btn-cancel-delete-modal'].forEach(id => {
           document.getElementById(id)?.addEventListener('click', () => {
             document.getElementById('modal-confirm-delete')?.classList.add('hidden');
@@ -2305,7 +2327,6 @@ function doGet(e) {
           pendingDeleteAction = null;
         });
 
-        // Modal Koreksi Manual Guru
         ['btn-close-grade-modal', 'btn-cancel-grade-modal'].forEach(id => {
           document.getElementById(id)?.addEventListener('click', () => {
             document.getElementById('modal-manual-grading')?.classList.add('hidden');
@@ -2327,7 +2348,7 @@ function doGet(e) {
             list[idx].finalScore = Math.round(rawScore);
             list[idx].teacherFeedback = feedback;
             saveFinishedStudents(list);
-            pushRecordToGoogleSheets(list[idx]);
+            pushPayloadToGoogleSheets(list[idx]);
             renderTeacherDashboard();
             showToast('Perubahan nilai manual berhasil disimpan & disinkronkan ke Sheets.', 'success');
           }
@@ -2335,7 +2356,6 @@ function doGet(e) {
           currentGradingStudentId = null;
         });
 
-        // Pintasan URL ?guru=1 untuk langsung membuka modal login guru
         const params = new URLSearchParams(window.location.search);
         if (params.get('guru') === '1') {
           openTeacherLoginModal();
