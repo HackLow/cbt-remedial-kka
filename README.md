@@ -34,6 +34,8 @@ A single-file (`index.html`), standalone web-based **Computer-Based Test (CBT)**
 cbt-remedial-kka/
 ├── index.html          # Main CBT application (Frontend + Security Engine + Teacher Dashboard)
 └── README.md           # Project documentation
+```
+---
 Setup & Configuration
 A. Enabling Google Sheets Sync (Optional)
 To automatically collect student submissions from mobile devices onto the proctor's computer:
@@ -45,11 +47,11 @@ Click the Google Sheets Guide (GitHub Pages) button in the dashboard header.
 Copy the provided Google Apps Script code into Extensions > Apps Script in your Google Sheet, then deploy it as a Web App (Who has access: Anyone).
 
 Paste the resulting Web App URL into the GOOGLE_SCRIPT_URL constant inside index.html.
-
+---
 B. Changing the Teacher Dashboard PIN
 Open index.html and locate the TEACHER_PIN_SHA256 configuration section.
 
 Update the PIN character sequence as needed, then commit your changes to the main branch.
-
+---
 License
 Developed for school learning evaluations and remedial assessments.
